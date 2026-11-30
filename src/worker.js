@@ -3,6 +3,7 @@
 //   GET  /api/status   -> { ai, auth }  (is semantic analysis configured, is a token required)
 //   POST /api/analyze  -> semantic CV vs job ad analysis through the Anthropic Messages API
 //   POST /api/improve  -> source-linked rewrite suggestions (validated again in the browser)
+//   POST /api/jd       -> { url } -> job ad text fetched from its link (no AI model, no API key)
 //
 // Secrets (set with `npx wrangler secret put NAME`):
 //   ANTHROPIC_API_KEY  required for /api/analyze
@@ -12,6 +13,8 @@
 //   ANTHROPIC_VERSION  API version header (default 2026-10-21)
 //   ANTHROPIC_BASE_URL optional, e.g. a Cloudflare AI Gateway URL
 //   MAX_CV_CHARS, MAX_JD_CHARS
+
+import { fetchJobAd, JobAdError } from "./jobad.js";
 
 const DEFAULT_BASE_URL = "https://api.anthropic.com";
 const DEFAULT_API_VERSION = "2026-10-21"; // current version per the Anthropic API versioning docs (checked Nov 2026)
@@ -34,6 +37,18 @@ export default {
       const g = await guard(request, env);
       if (g instanceof Response) return g;
       return url.pathname === "/api/analyze" ? analyze(g, env) : improve(g, env);
+    }
+    if (url.pathname === "/api/jd") {
+      let link = url.searchParams.get("url");
+      if (request.method === "POST") { try { link = (await request.json()).url; } catch { return json({ error: "Invalid JSON body" }, 400); } }
+      else if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+      try {
+        return json(await fetchJobAd(link, (u, o) => fetch(u, o), Number(env.MAX_JD_CHARS || 12000)));
+      } catch (e) {
+        if (e instanceof JobAdError) return json({ error: e.message, code: e.code }, e.code === "bad_url" ? 400 : 422);
+        console.log("jd fetch failed", String(e && e.message || e));
+        return json({ error: "The job ad could not be fetched.", code: "failed" }, 502);
+      }
     }
     if (url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
     return env.ASSETS.fetch(request);

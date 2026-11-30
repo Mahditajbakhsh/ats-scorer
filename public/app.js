@@ -186,6 +186,25 @@ function wireFile(inputId, dropId, targetId, isCv){
 }
 wireFile("cvFile", "cvDrop", "cv", true);
 wireFile("jdFile", "jdDrop", "jd", false);
+// Job ad from its link: fetched by this app's Worker (no AI model, no API key).
+async function fetchJd(){
+  const link = $("jdUrl").value.trim(), msg = $("jdUrlMsg");
+  if (!link) { msg.innerHTML = `<span class="err">${esc(T("jdNoUrl"))}</span>`; return; }
+  $("jdFetch").disabled = true;
+  msg.innerHTML = '<span class="spinner"></span> ' + esc(T("jdFetching"));
+  try {
+    const r = await fetch("api/jd", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: link }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+    $("jd").value = d.text;
+    if (d.title && !$("title").value.trim()) $("title").value = d.title;
+    msg.textContent = T("jdFetched", { host: d.host, n: N(d.words), how: d.method });
+  } catch (e) {
+    msg.innerHTML = `<span class="err">${esc(T("jdFetchFail"))}${esc((e && e.message) || e)}</span>`;
+  } finally { $("jdFetch").disabled = false; }
+}
+$("jdFetch").addEventListener("click", fetchJd);
+$("jdUrl").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchJd(); } });
 $("cv").addEventListener("input", () => { if (!$("cv").value.trim()) { cvParse = {}; cvInfoState = null; renderCvInfo(); } });
 
 function colorFor(s){ return s >= 80 ? "var(--good)" : s >= 65 ? "var(--accent)" : s >= 50 ? "var(--mid)" : "var(--bad)"; }

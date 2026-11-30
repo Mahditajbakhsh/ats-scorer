@@ -167,10 +167,27 @@
         lineW += ww;
       }
       color(col || TEXT);
-      for (const ln of lines) {
+      const drawWord = (wd, x0) => {
+        font("helvetica", wd.s, size);
+        if (wd.link) { color(NAVY); doc.text(wd.t, x0, y + size * PT); doc.link(x0, y, wd.w, size * PT * 1.2, { url: wd.link }); color(col || TEXT); }
+        else doc.text(wd.t, x0, y + size * PT);
+      };
+      lines.forEach((ln, li) => {
         while (ln.length && /^\s+$/.test(ln[ln.length - 1].t)) ln.pop();
         ensure(lh);
         let cx = x;
+        // Justify every line of a paragraph except its last one, unless the gaps would get too wide.
+        const gaps = ln.filter((w) => /^\s+$/.test(w.t)).length;
+        const natural = ln.reduce((a, w) => a + w.w, 0);
+        font("helvetica", "normal", size);
+        const spaceW = doc.getTextWidth(" ");
+        const extra = width - natural;
+        if (li < lines.length - 1 && gaps > 0 && extra > 0 && extra / gaps <= spaceW * 2.5) {
+          const per = extra / gaps;
+          for (const wd of ln) { if (/^\s+$/.test(wd.t)) cx += wd.w + per; else { drawWord(wd, cx); cx += wd.w; } }
+          y += lh;
+          return;
+        }
         // merge neighbouring words of the same style so text extraction keeps normal spacing
         const runs = [];
         ln.forEach((w) => { const last = runs[runs.length - 1]; if (last && last.s === w.s && !last.link && !w.link) { last.t += w.t; last.w += w.w; } else runs.push({ ...w }); });
@@ -182,7 +199,7 @@
           cx += tw + (/\s$/.test(r.t) ? doc.getTextWidth("n") * 0.55 : 0);
         }
         y += lh;
-      }
+      });
     }
     const plain = (t, s) => [{ t: clean(t, dropped), s: s || "normal" }];
 

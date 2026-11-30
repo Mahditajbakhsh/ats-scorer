@@ -226,3 +226,4 @@ html[dir=rtl] .sbar-labels{letter-spacing:0}
 .simraw .rl.hit{outline:2px solid var(--accent);outline-offset:-2px}
 .simraw .pg{padding:2px 8px;color:var(--muted);border-top:1px dashed var(--line);font:600 11.5px Inter,sans-serif}
 @media (max-width:600px){.simraw .rl{grid-template-columns:32px 1fr}}
+.navitem[hidden]{display:none}

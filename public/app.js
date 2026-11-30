@@ -31,7 +31,7 @@ const SAME_ROW_RX = /^(?:(?:[A-Za-z]{3,9}\.?\s+)?\d{4}|\d{1,2}[\/.]\d{4})(?:\s*(
 const LINK_WORDS = [["linkedin", /linkedin\.com/i], ["github", /github\.com/i], ["google scholar", /scholar\.google/i], ["researchgate", /researchgate\.net/i], ["website", /./], ["portfolio", /./], ["homepage", /./]];
 const tidyUrl = (u) => String(u).replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/+$/, "");
 // A line that begins a new item and must never be glued to the line above it.
-const NEW_ITEM_RX = /^\s*(?:[•\-*▪●◦·]\s|(?:Dr|Prof|Professor|Mr|Ms|Mrs)\.?\s|\d{1,2}[.)]\s|[A-Z][A-Za-z &\/()]{1,38}:\s|(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\b|(?:Under review|In preparation|In press|Submitted|Accepted|Forthcoming|Preprint)\b)/;
+const NEW_ITEM_RX = /^\s*(?:[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s|(?:Dr|Prof|Professor|Mr|Ms|Mrs)\.?\s|\d{1,2}[.)]\s|[A-Z][A-Za-z &\/()]{1,38}:\s|(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\b|(?:Under review|In preparation|In press|Submitted|Accepted|Forthcoming|Preprint)\b)/;
 
 // Small filled shapes on a page (bullet markers drawn as squares or dots), in the same coordinates as the text.
 async function bulletMarks(page){
@@ -117,7 +117,7 @@ async function readPdf(buf){
       if (items.length > 1) { multiItemLines++; if (split) splitLines++; }
       const row = { y, x0: items[0].x, x1: prevEnd, h: Math.max(...items.map((i) => i.h)), text: line.replace(/\s+$/, "") };
       // A small filled square or dot just left of the line is a bullet drawn as a shape (no bullet character in the text).
-      if (!/^\s*[•\-*▪●◦·]/.test(row.text) && !/@|\s[|·]\s/.test(row.text) && marks.some((m) => m.x1 <= row.x0 + 1 && row.x0 - m.x1 < 16 && m.cy >= y - 3 && m.cy <= y + row.h + 3)) row.text = "• " + row.text.trim();
+      if (!/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]/.test(row.text) && !/@|\s[|·]\s/.test(row.text) && marks.some((m) => m.x1 <= row.x0 + 1 && row.x0 - m.x1 < 16 && m.cy >= y - 3 && m.cy <= y + row.h + 3)) row.text = "• " + row.text.trim();
       out.push(row);
     }
     pages.push({ rows: out, width: vp.width });
@@ -130,6 +130,21 @@ async function readPdf(buf){
   pages.forEach((pg) => {
     if (pg.rows.length && isRunning(pg.rows[pg.rows.length - 1])) pg.rows.pop();
     if (pg.rows.length && isRunning(pg.rows[0])) pg.rows.shift();
+  });
+  // A bullet character set in another font can land on a row of its own (its baseline differs by a point or two).
+  // Put it back in front of the text row next to it, on its right.
+  const LONE_BULLET = /^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s*$/;
+  pages.forEach((pg) => {
+    const rs = pg.rows;
+    for (let i = 0; i < rs.length; i++) {
+      if (!LONE_BULLET.test(rs[i].text)) continue;
+      const near = [i + 1, i - 1].filter((j) => j >= 0 && j < rs.length && !LONE_BULLET.test(rs[j].text) && rs[j].x0 > rs[i].x0 && Math.abs(rs[j].y - rs[i].y) <= Math.max(rs[i].h, rs[j].h) * 0.8)
+        .sort((a, b) => Math.abs(rs[a].y - rs[i].y) - Math.abs(rs[b].y - rs[i].y))[0];
+      if (near === undefined) continue;
+      rs[near].text = rs[i].text.trim() + " " + rs[near].text.trim();
+      rs[near].x0 = rs[i].x0;
+      rs.splice(i, 1); i--;
+    }
   });
   // Join lines that were only broken because they reached the right edge of the text block.
   const lines = [];

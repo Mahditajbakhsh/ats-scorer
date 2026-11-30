@@ -7,7 +7,7 @@
   "use strict";
   const JSPDF_URL = "https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js";
   const FONT_FILES = {
-    Newsreader: { normal: "fonts/Newsreader-Regular.ttf" },
+    Newsreader: { normal: "fonts/Newsreader-Medium.ttf" },
     Geist: { normal: "fonts/Geist-400Regular.ttf", italic: "fonts/Geist-400Regular_Italic.ttf", semibold: "fonts/Geist-600SemiBold.ttf", bold: "fonts/Geist-700Bold.ttf" },
   };
   const INK = [0x1d, 0x1c, 0x1a], TEXT = [0x2b, 0x2a, 0x27], MUTED = [0x69, 0x65, 0x5d], ACCENT = [0x7a, 0x3b, 0x2e];
@@ -75,7 +75,7 @@
   }
 
   // ---------- structure detection ----------
-  const BULLET = /^\s*[•\-*▪●◦·]\s+/;
+  const BULLET = /^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s+/;
   const NUMBERED = /^\s*(\d{1,2})[.)]\s+/;
   const HEAD_WORDS = new Set(("summary profile objective about me research interests interest education experience work professional employment history " +
     "academic research projects project publications publication presentations presentation conference conferences talks posters teaching supervision " +
@@ -255,6 +255,13 @@
 
     // ---------- parse ----------
     const raw0 = String(text || "").replace(/\r/g, "").split("\n");
+    // A bullet character alone on its line belongs to the next line of text.
+    for (let k = 0; k < raw0.length - 1; k++) {
+      if (!/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s*$/.test(raw0[k])) continue;
+      let j = k + 1;
+      while (j < raw0.length && !raw0[j].trim()) j++;
+      if (j < raw0.length && !isHeadingText(raw0[j].trim())) { raw0[j] = raw0[k].trim() + " " + raw0[j].trim(); raw0.splice(k, j - k); k--; }
+    }
     // Text read from a PDF often breaks one bullet into several lines; join such continuation lines back to their bullet.
     const raw = [];
     raw0.forEach((l) => {
@@ -282,7 +289,13 @@
     const surname = (name.split(/\s+/).pop() || "").replace(/[^A-Za-zÀ-ž'\-]/g, "");
     i++;
     const header = [];
-    while (i < raw.length && !isHeadingText(raw[i])) { if (raw[i].trim()) header.push(raw[i].trim()); i++; }
+    while (i < raw.length && !isHeadingText(raw[i])) {
+      const t = raw[i].trim();
+      // A link or word broken at a hyphen at the end of a line (e.g. "linkedin.com/in/mahdi-" + "tajbakhsh") is one item.
+      if (t && header.length && /[A-Za-z0-9]-$/.test(header[header.length - 1]) && /^[a-z0-9]/.test(t)) header[header.length - 1] += t;
+      else if (t) header.push(t);
+      i++;
+    }
     let subtitle = "";
     if (header.length && !/@|https?:|www\.|\||\d{5,}|linkedin|github/i.test(header[0]) && header[0].length <= 90) subtitle = header.shift();
     const contacts = [];
@@ -441,6 +454,13 @@
       if ((prev === "title" || prev === "sub" || prev === "info") && /^(?:GPA|CGPA|Grade)\b/i.test(t)) {
         rich([{ t: C(t), c: MUTED }], ML, W, S_BODY, gapFor("info"), null, true);
         prev = "info";
+        continue;
+      }
+      // A full sentence under a title row is a bullet that lost its marker (e.g. text pasted from a PDF), not a department line.
+      if ((prev === "title" || prev === "sub" || prev === "bullet") && /[.!?]$/.test(t) && t.split(/\s+/).length >= 6) {
+        rich([{ t: C(t) }], TEXT_X, ML + W - TEXT_X, S_BODY, gapFor("bullet"));
+        prev = "bullet";
+        bullets.push({ page: lastFirstPage, yFirst: lastFirstBaseline });
         continue;
       }
       if (prev === "title" || prev === "sub") {

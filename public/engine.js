@@ -368,7 +368,7 @@
   const FILLER_HEAD = new Set(["and", "of", "&", "selected", "key", "other", "additional", "relevant", "core", "personal"]);
   function isHeadingLike(line) {
     const s = String(line || "").trim();
-    if (!s || s.length > 45 || /\d/.test(s) || /[.:;,!?@]$/.test(s) || /@|https?:|www\./i.test(s) || /^[•\-*▪●◦·]/.test(s)) return false;
+    if (!s || s.length > 45 || /\d/.test(s) || /[.:;,!?@]$/.test(s) || /@|https?:|www\./i.test(s) || /^[•\-*▪●◦·▸▹►‣⁃■□➢➤○]/.test(s)) return false;
     if (/[A-Z]/.test(s) && s === s.toUpperCase() && s.replace(/[^A-Za-z]/g, "").length > 2) return true;
     const l = norm(s).trim().replace(/\s*&\s*/g, " and ");
     if (Object.values(SECTION_DEFS).some((heads) => heads.includes(l))) return true;
@@ -402,7 +402,7 @@
       const l = norm(line).trim().replace(/\s*&\s*/g, " and ");
       if (!l || l.length > 45) return;
       // A sentence or a bullet is not a heading, even if it ends with a heading word.
-      if (/[.,;!?]\s*$/.test(line) || /^\s*[•\-*▪●◦·]\s/.test(line)) return;
+      if (/[.,;!?]\s*$/.test(line) || /^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s/.test(line)) return;
       for (const [name, heads] of Object.entries(SECTION_DEFS)) {
         if (found[name]) continue;
         if (heads.some((h) => l === h || (l.startsWith(h + " ") && l.split(" ").length <= 5) || (l.endsWith(" " + h) && l.split(" ").length <= 4))) {
@@ -795,7 +795,7 @@
     (o.match(NUM_RE) || []).forEach((n) => { const k = n.replace(/\s/g, "").replace(",", ".").replace("%", ""); if (!rNums.has(k)) lost.push(n.trim()); });
     for (const sk of SKILLS) if (skillCount(sk, o, no) > 0 && skillCount(sk, r, nr) === 0) lost.push(sk.k);
     (o.match(/(?<![A-Za-z0-9])[A-Z][A-Za-z0-9]*[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)?(?![a-z0-9])/g) || []).forEach((a) => { if (!rl.includes(a.toLowerCase())) lost.push(a); });
-    const words = o.replace(/^[\s•\-*▪●◦·]+/, "").split(/\s+/);
+    const words = o.replace(/^[\s•\-*▪●◦·▸▹►‣⁃■□➢➤○]+/, "").split(/\s+/);
     words.forEach((w, i) => {
       const c = w.replace(/[^A-Za-zÀ-ž\-]/g, "");
       if (i === 0 || c.length < 3 || !/^[A-ZÀ-Þ][a-zß-ÿ]/.test(c) || /[.!?:]$/.test(words[i - 1] || "")) return;
@@ -837,7 +837,7 @@
   const RANGE_RE_LEAD = /^\s*(?:(?:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?\d{4}|\d{1,2}[\/.]\d{4}|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?)\s*[\-–—]\s*(?:(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?\d{4}|\d{1,2}[\/.]\d{4}|present|current|now|ongoing)\b/i;
   function missingLines(src, back) {
     // List numbers and bullets are layout, not content.
-    const key = (x) => String(x || "").replace(/^\s*(?:\d{1,2}[.)]|[•\-*▪●◦·])\s+/, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const key = (x) => String(x || "").replace(/^\s*(?:\d{1,2}[.)]|[•\-*▪●◦·▸▹►‣⁃■□➢➤○])\s+/, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const hay = " " + key(back) + " ";
     const found = (x) => { const k = key(x); return !k || hay.includes(" " + k + " "); };
     // A line may be laid out in another order (a date column moved to the right), so its column parts are checked one by one.
@@ -914,8 +914,8 @@
       else ls.splice(last + 1, 0, "Other: " + t);
       return ls.join("\n");
     }
-    if ((name === "skills" || name === "languages") && /,/.test(L) && !/:/.test(L) && !/^\s*[•\-*▪●◦·]\s/.test(L) && !/,/.test(t)) ls[last] = L.replace(/[\s,;.]+$/, "") + ", " + t;
-    else ls.splice(last + 1, 0, (/^\s*[•\-*▪●◦·]\s/.test(L) && !/^\s*[•\-*▪●◦·]\s/.test(t) ? (L.match(/^\s*[•\-*▪●◦·]\s*/) || ["• "])[0] : "") + t);
+    if ((name === "skills" || name === "languages") && /,/.test(L) && !/:/.test(L) && !/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s/.test(L) && !/,/.test(t)) ls[last] = L.replace(/[\s,;.]+$/, "") + ", " + t;
+    else ls.splice(last + 1, 0, (/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s/.test(L) && !/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s/.test(t) ? (L.match(/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s*/) || ["• "])[0] : "") + t);
     return ls.join("\n");
   }
   // Any block (header = index 0, then each section in order): stable keys and body replacement.
@@ -969,19 +969,19 @@
     cvBlocks(cv).slice(1).forEach((b) => {
       for (let i = b.bodyStart; i < b.end; i++) {
         const t = ls[i];
-        if (t.trim() && !/^\s*[•\-*▪●◦·]\s/.test(t) && parseRanges(t).length) out.push({ index: i, text: t.trim(), section: b.title, name: b.name });
+        if (t.trim() && !/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s/.test(t) && parseRanges(t).length) out.push({ index: i, text: t.trim(), section: b.title, name: b.name });
       }
     });
     return out;
   }
   // Insert a bullet at the end of the entry that starts at line `index`.
   function addBulletUnder(cv, index, text) {
-    const t = String(text || "").trim().replace(/^[\s•\-*▪●◦·]+/, "");
+    const t = String(text || "").trim().replace(/^[\s•\-*▪●◦·▸▹►‣⁃■□➢➤○]+/, "");
     if (!t) return cv;
     const ls = toLines(cv);
     let i = index + 1, pre = null;
-    while (i < ls.length && ls[i].trim() && !isHeadingLike(ls[i]) && !(parseRanges(ls[i]).length && !/^\s*[•\-*▪●◦·]\s/.test(ls[i]))) {
-      const m = ls[i].match(/^\s*[•\-*▪●◦·]\s*/);
+    while (i < ls.length && ls[i].trim() && !isHeadingLike(ls[i]) && !(parseRanges(ls[i]).length && !/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s/.test(ls[i]))) {
+      const m = ls[i].match(/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s*/);
       if (m) pre = m[0];
       i++;
     }
@@ -1029,7 +1029,7 @@
     const lines = cvLines(cv);
     const byId = Object.fromEntries(lines.map((l) => [l.id, l]));
     const replace = new Map(), after = new Map();
-    const prefixOf = (t) => (t.match(/^\s*(?:[•\-*▪●◦·]\s*)?/) || [""])[0];
+    const prefixOf = (t) => (t.match(/^\s*(?:[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s*)?/) || [""])[0];
     (picks.bullets || []).forEach((b) => {
       if (b.replaces && byId[b.replaces] && isReplaceable(cv, byId[b.replaces].index)) replace.set(byId[b.replaces].index, prefixOf(raw[byId[b.replaces].index]) + b.text.replace(/^[\s•\-*]+/, ""));
       else if (b.after && byId[b.after]) {

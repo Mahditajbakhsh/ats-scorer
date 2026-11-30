@@ -1,16 +1,27 @@
-// Builds a clean, ATS-friendly CV PDF (single column, real selectable text) from CV plain text.
-// Layout: navy serif name and section headings (Source Serif 4, OFL, bundled in /fonts),
-// Noto Sans body (OFL, bundled), contact row with vector icons, title/date rows, bullets, numbered publications,
-// and a label/value table for skills. Icons are drawn as shapes so they add no text for an ATS.
+// Builds an ATS-friendly CV PDF (single column, real selectable text) from CV plain text.
+// Template: Newsreader (name, section headings) and Geist (everything else), both SIL OFL 1.1 and bundled in /fonts.
+// Colours, sizes and spacing follow the user's reference CV, measured in points:
+//   name 27.9 #1d1c1a, headline 11.23 and headings 13.95 #7a3b2e, body 9.77 #2b2a27 (line height 1.5),
+//   dates, contact details and secondary lines 8.78 #69655d, square bullets, margins 50.25 / 46.5.
 (function (root) {
   "use strict";
   const JSPDF_URL = "https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js";
   const FONT_FILES = {
-    SourceSerif: { normal: "fonts/SourceSerif4-400Regular.ttf", semibold: "fonts/SourceSerif4-600SemiBold.ttf", bold: "fonts/SourceSerif4-700Bold.ttf" },
-    NotoSans: { normal: "fonts/NotoSans-400Regular.ttf", italic: "fonts/NotoSans-400Regular_Italic.ttf", bold: "fonts/NotoSans-700Bold.ttf" },
+    Newsreader: { normal: "fonts/Newsreader-Regular.ttf" },
+    Geist: { normal: "fonts/Geist-400Regular.ttf", italic: "fonts/Geist-400Regular_Italic.ttf", semibold: "fonts/Geist-600SemiBold.ttf", bold: "fonts/Geist-700Bold.ttf" },
   };
-  const NAVY = [22, 41, 94], TEXT = [34, 34, 34], MUTED = [85, 85, 85], RULE = [160, 172, 205];
-  const PT = 0.3528; // mm per point
+  const INK = [0x1d, 0x1c, 0x1a], TEXT = [0x2b, 0x2a, 0x27], MUTED = [0x69, 0x65, 0x5d], ACCENT = [0x7a, 0x3b, 0x2e];
+  const PAGE_W = 594.96, PAGE_H = 841.92, ML = 50.25, MR = 49.71, TOP = 46.5, BOTTOM = 795.75;
+  const W = PAGE_W - ML - MR;
+  const S_NAME = 27.9, S_HEAD = 13.95, S_SUB = 11.2275, S_BODY = 9.765, S_SMALL = 8.7825;
+  const LH = S_BODY * 1.5, LH_SMALL = 13.4;
+  const BULLET_X = 49.5, TEXT_X = 61.0;
+  // jsPDF does not apply the fonts' kerning. The kerning pairs (extracted with HarfBuzz into fonts/kern.json) are used
+  // to measure every word as a browser would, and each word is drawn with a matching letter spacing, so lines wrap at
+  // the same words as the reference while each word stays one ordinary string for ATS parsers.
+  let KERN = null;
+  // Baseline-to-baseline gaps measured on the reference
+  const GAP = { nameSub: 25.5, subContact: 21.75, nameContact: 24, toHead: 35.7, afterHead: 23.6, entry: 29.0, titleSub: 15.8, titleInfo: 15.0, titleBullet: 17.3, subBullet: 17.2, bulletSkills: 16.5, pub: 24.7, ref: 22.0, row: 17.65, para: LH };
 
   let loading = null;
   function loadJsPdf() {
@@ -41,13 +52,14 @@
         out[fam][style] = btoa(s);
       }
     }
+    try { const k = await fetch("fonts/kern.json"); if (k.ok) KERN = await k.json(); } catch (e) { KERN = null; }
     fontCache = out;
     return out;
   }
 
   // ---------- character safety ----------
   const WIN_ANSI = new Set("€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ");
-  const MAP = { "≥": ">=", "≤": "<=", "→": "->", "←": "<-", "−": "-", "‐": "-", "‑": "-", "‒": "-", "―": "-", "✓": "", "✔": "", "▪": "•", "●": "•", "◦": "•", "·": "•", " ": " ", "​": "", " ": " ", " ": " ", "\t": " " };
+  const MAP = { "≥": ">=", "≤": "<=", "→": "->", "←": "<-", "−": "-", "‐": "-", "‑": "-", "‒": "-", "―": "-", "✓": "", "✔": "", "▪": "•", "●": "•", "◦": "•", " ": " ", "​": "", " ": " ", " ": " ", "\t": " " };
   let EXT = false; // true when embedded fonts with Latin Extended-A are available
   function clean(str, dropped, serif) {
     serif = serif || EXT;
@@ -121,101 +133,125 @@
     return "pin";
   }
 
+  // Split on commas that are not inside brackets.
+  function topSplit(s, sep) {
+    const out = []; let depth = 0, cur = "";
+    for (let k = 0; k < s.length; k++) {
+      const ch = s[k];
+      if (ch === "(" || ch === "[") depth++;
+      else if ((ch === ")" || ch === "]") && depth > 0) depth--;
+      if (depth === 0 && s.startsWith(sep, k)) { out.push(cur); cur = ""; k += sep.length - 1; continue; }
+      cur += ch;
+    }
+    out.push(cur);
+    return out.map((x) => x.trim()).filter(Boolean);
+  }
+  const DEPT_RX = /\b(?:Unit|Group|Department|Dept|Faculty|Division|Lab|Laboratory|Section|Programme|Program|Team|Institute of|School of)\b/i;
+  const ORG_RX = /\b(?:Universit\w*|Institut\w*|College|School|Hospital|Clinic|Cent(?:re|er)|Oyj?|AB|Ltd|Inc|GmbH|Company|Corporation|Pharma\w*|Biotech\w*|Laborator\w*|Foundation|Academy|Udemy|Coursera|edX)\b/i;
+
   async function build(text, opts) {
     opts = opts || {};
+    const justify = opts.justify !== false;
     await loadJsPdf();
     const { jsPDF } = root.jspdf;
-    const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
+    const doc = new jsPDF({ unit: "pt", format: [PAGE_W, PAGE_H], compress: true });
     let SERIF = "times", SANS = "helvetica";
     EXT = false;
     try {
       const f = await loadFonts();
       for (const [fam, styles] of Object.entries(f)) for (const [style, data] of Object.entries(styles)) { doc.addFileToVFS(fam + "-" + style + ".ttf", data); doc.addFont(fam + "-" + style + ".ttf", fam, style); }
-      SERIF = "SourceSerif"; SANS = "NotoSans"; EXT = true;
+      SERIF = "Newsreader"; SANS = "Geist"; EXT = true;
     } catch (e) { /* fall back to built-in Times and Helvetica */ }
-    const serifStyle = (s) => (SERIF === "times" ? (s === "normal" ? "normal" : "bold") : s);
-    const sansStyle = (s) => (SANS === "helvetica" ? s : s === "bolditalic" ? "bold" : s);
-
+    const sansStyle = (s) => (SANS === "helvetica" ? (s === "semibold" || s === "bold" ? "bold" : s === "italic" ? "italic" : "normal") : s);
     const dropped = new Set();
-    const M = 16, W = 210 - 2 * M, BOTTOM = 297 - 14;
-    let y = 14;
-
     const color = (c) => doc.setTextColor(c[0], c[1], c[2]);
-    const font = (fam, style, size) => { if (fam === "helvetica") fam = SANS; doc.setFont(fam, fam === SERIF ? serifStyle(style) : sansStyle(style)); doc.setFontSize(size); };
-    const ensure = (h) => { if (y + h > BOTTOM) { doc.addPage(); y = 14; } };
+    // Kerning of a string in 1/1000 em for the current font, and its width as a browser would set it.
+    let curKey = "";
+    const setKey = (fam, style) => { curKey = fam + "-" + style; };
+    const kern = (t) => { const k = KERN && KERN[curKey]; if (!k) return 0; const a = [...t]; let sum = 0; for (let j = 1; j < a.length; j++) sum += k[a[j - 1] + a[j]] || 0; return sum; };
+    // Browsers place each glyph on whole pixels: the reference's advances are round(width px) + round(kerning px)
+    // for 99.8% of Geist glyphs, so words measured this way are exactly as wide as there (1 px = 0.75 pt).
+    const advCache = new Map();
+    const tw = (t) => {
+      const size = doc.getFontSize();
+      if (curKey.indexOf("Geist-") !== 0 || !KERN) return doc.getTextWidth(t) + kern(t) * size / 1000;
+      const k = KERN[curKey] || {}, a = [...t];
+      let px = 0;
+      for (let j = 0; j < a.length; j++) {
+        const ck = curKey + size + a[j];
+        let w = advCache.get(ck);
+        if (w === undefined) { w = Math.round(doc.getTextWidth(a[j]) / 0.75); advCache.set(ck, w); }
+        px += w;
+        if (j > 0) px += Math.round((k[a[j - 1] + a[j]] || 0) * size / 1000 / 0.75);
+      }
+      return px * 0.75;
+    };
+    // Draw one word so that its width matches the kerned width.
+    const word = (t, x, yy) => { const n = [...t].length, k = tw(t) - doc.getTextWidth(t); if (n > 1 && Math.abs(k) > 0.001) doc.text(t, x, yy, { charSpace: k / (n - 1) }); else doc.text(t, x, yy); };
+    const phraseW = (t) => { const sp = tw(" "); return String(t).split(/(\s+)/).reduce((a, w) => a + (!w ? 0 : /^\s+$/.test(w) ? sp * w.length : tw(w)), 0); };
+    // Draw a phrase word by word; returns its width.
+    const phrase = (t, x, yy) => { let cx = x; const sp = tw(" "); String(t).split(/(\s+)/).forEach((w) => { if (!w) return; if (/^\s+$/.test(w)) { cx += sp * w.length; return; } word(w, cx, yy); cx += tw(w); }); return cx - x; };
+    const sans = (style, size) => { doc.setFont(SANS, sansStyle(style)); doc.setFontSize(size); setKey(SANS, sansStyle(style)); };
+    const serif = (size) => { doc.setFont(SERIF, "normal"); doc.setFontSize(size); setKey(SERIF, "normal"); };
 
-    // Rich text: segments [{t, s: "normal"|"bold"|"italic"|"bolditalic"}], Helvetica, wrapped to width.
-    function rich(segs, x, width, size, col, lhFactor) {
-      const lh = size * PT * (lhFactor || 1.32);
+    // y is the baseline of the last line drawn. place() moves to the next baseline, starting a new page when needed.
+    let y = TOP, prev = "start", lastFirstBaseline = 0, lastFirstPage = 1;
+    const bullets = [];
+    // On a new page the first baseline sits one ascent below the top margin (Geist 1.075 em, Newsreader 0.964 em, measured).
+    const place = (gap, size, need, isSerif) => {
+      if (y + gap + (need || 0) > BOTTOM) { doc.addPage([PAGE_W, PAGE_H]); y = TOP + size * (isSerif ? 0.964 : 1.075); return; }
+      y += gap;
+    };
+
+    // Rich text: segments [{t, s: style, c: colour}], wrapped to width; first baseline placed with `gap`.
+    function rich(segs, x, width, size, gap, lh, noJustify) {
+      lh = lh || size * 1.5;
       const words = [];
       segs.forEach((sg) => String(sg.t).split(/(\s+)/).forEach((w) => {
         if (!w) return;
+        const st = sg.s || "normal", c = sg.c || TEXT;
         const m = /^\s/.test(w) ? null : w.match(/^(.*?)([.,;:)\]]*)$/);
         const url = m && m[1] ? linkFor(m[1]) : null;
-        if (url) { words.push({ t: m[1], s: sg.s || "normal", link: url }); if (m[2]) words.push({ t: m[2], s: sg.s || "normal" }); }
-        else words.push({ t: w, s: sg.s || "normal" });
+        if (url) { words.push({ t: m[1], s: st, c: /^doi:/i.test(m[1]) ? c : sg.lc || MUTED, link: url }); if (m[2]) words.push({ t: m[2], s: st, c }); }
+        else words.push({ t: w, s: st, c });
       }));
       const lines = [[]];
       let lineW = 0;
       for (const w of words) {
-        font("helvetica", w.s, size);
-        const ww = doc.getTextWidth(w.t);
+        sans(w.s, size);
+        const ww = /^\s+$/.test(w.t) ? tw(" ") * w.t.length : tw(w.t);
         const isSpace = /^\s+$/.test(w.t);
         if (!isSpace && lineW + ww > width && lines[lines.length - 1].length) { lines.push([]); lineW = 0; }
         if (isSpace && !lines[lines.length - 1].length) continue;
         lines[lines.length - 1].push({ ...w, w: ww });
         lineW += ww;
       }
-      color(col || TEXT);
       const drawWord = (wd, x0) => {
-        font("helvetica", wd.s, size);
-        if (wd.link) { color(NAVY); doc.text(wd.t, x0, y + size * PT); doc.link(x0, y, wd.w, size * PT * 1.2, { url: wd.link }); color(col || TEXT); }
-        else doc.text(wd.t, x0, y + size * PT);
+        sans(wd.s, size); color(wd.c);
+        word(wd.t, x0, y);
+        if (wd.link) doc.link(x0, y - size * 0.8, wd.w, size * 1.05, { url: wd.link });
       };
       lines.forEach((ln, li) => {
         while (ln.length && /^\s+$/.test(ln[ln.length - 1].t)) ln.pop();
-        ensure(lh);
+        place(li === 0 ? gap : lh, size, 2);
+        if (li === 0) { lastFirstBaseline = y; lastFirstPage = doc.getNumberOfPages(); }
         let cx = x;
-        // Justify every line of a paragraph except its last one, unless the gaps would get too wide.
+        // Justify every wrapped line except the last one, unless the gaps would get too wide.
         const gaps = ln.filter((w) => /^\s+$/.test(w.t)).length;
         const natural = ln.reduce((a, w) => a + w.w, 0);
-        font("helvetica", "normal", size);
-        const spaceW = doc.getTextWidth(" ");
+        sans("normal", size);
+        const spaceW = tw(" ");
         const extra = width - natural;
-        if (li < lines.length - 1 && gaps > 0 && extra > 0 && extra / gaps <= spaceW * 2.5) {
-          const per = extra / gaps;
-          for (const wd of ln) { if (/^\s+$/.test(wd.t)) cx += wd.w + per; else { drawWord(wd, cx); cx += wd.w; } }
-          y += lh;
-          return;
+        const per = justify && !noJustify && li < lines.length - 1 && gaps > 0 && extra > 0 && extra / gaps <= spaceW * 2.5 ? extra / gaps : 0;
+        // Every word is drawn on its own (with its kerned width); spaces are the gaps between words.
+        for (const r of ln) {
+          if (/^\s+$/.test(r.t)) { cx += r.w + per; continue; }
+          drawWord(r, cx);
+          cx += r.w;
         }
-        // merge neighbouring words of the same style so text extraction keeps normal spacing
-        const runs = [];
-        ln.forEach((w) => { const last = runs[runs.length - 1]; if (last && last.s === w.s && !last.link && !w.link) { last.t += w.t; last.w += w.w; } else runs.push({ ...w }); });
-        for (const r of runs) {
-          font("helvetica", r.s, size);
-          const tw = doc.getTextWidth(r.t.replace(/\s+$/, ""));
-          if (r.link) { color(NAVY); doc.text(r.t, cx, y + size * PT); doc.link(cx, y, tw, size * PT * 1.2, { url: r.link }); color(col || TEXT); }
-          else doc.text(r.t, cx, y + size * PT);
-          cx += tw + (/\s$/.test(r.t) ? doc.getTextWidth("n") * 0.55 : 0);
-        }
-        y += lh;
       });
     }
-    const plain = (t, s) => [{ t: clean(t, dropped), s: s || "normal" }];
-
-    // ---------- icons (vector only) ----------
-    function icon(kind, x, cy) {
-      const r = 1.35;
-      doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setFillColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.28);
-      if (kind === "mail") { doc.rect(x, cy - 1.0, 2.9, 2.0); doc.line(x, cy - 1.0, x + 1.45, cy + 0.2); doc.line(x + 2.9, cy - 1.0, x + 1.45, cy + 0.2); }
-      else if (kind === "phone") { doc.roundedRect(x + 0.6, cy - 1.45, 1.7, 2.9, 0.35, 0.35); doc.line(x + 1.15, cy + 1.0, x + 1.75, cy + 1.0); }
-      else if (kind === "pin") { doc.circle(x + 1.45, cy - 0.45, 0.95); doc.triangle(x + 0.62, cy - 0.05, x + 2.28, cy - 0.05, x + 1.45, cy + 1.5, "F"); }
-      else if (kind === "in") { doc.roundedRect(x + 0.1, cy - r, 2.7, 2.7, 0.45, 0.45, "F"); }
-      else if (kind === "orcid") { doc.circle(x + 1.45, cy, r, "F"); }
-      else if (kind === "scholar") { doc.triangle(x, cy - 0.2, x + 2.9, cy - 0.2, x + 1.45, cy - 1.4, "F"); doc.rect(x + 0.75, cy - 0.2, 1.4, 1.1, "F"); }
-      else if (kind === "gh") { doc.circle(x + 1.45, cy, r); doc.circle(x + 1.45, cy, 0.55, "F"); }
-      else { doc.circle(x + 1.45, cy, r); doc.line(x + 0.1, cy, x + 2.8, cy); }
-    }
+    const C = (t) => clean(t, dropped);
 
     // ---------- parse ----------
     const raw0 = String(text || "").replace(/\r/g, "").split("\n");
@@ -242,7 +278,7 @@
     }
     let i = raw.findIndex((l) => l.trim());
     if (i < 0) throw new Error("empty");
-    const name = clean(raw[i].trim(), dropped, true);
+    const name = C(raw[i].trim());
     const surname = (name.split(/\s+/).pop() || "").replace(/[^A-Za-zÀ-ž'\-]/g, "");
     i++;
     const header = [];
@@ -253,62 +289,67 @@
     header.forEach((l) => l.split(/\s+[|•·]\s+|\s{3,}/).map((x) => x.trim()).filter(Boolean).forEach((x) => contacts.push(x)));
 
     // ---------- header ----------
-    font(SERIF, "bold", 25); color(NAVY);
-    doc.text(name, M, y + 25 * PT * 0.82);
-    y += 25 * PT * 1.02;
-    if (subtitle) { font(SERIF, "semibold", 12.5); color(NAVY); doc.text(clean(subtitle, dropped, true), M, y + 12.5 * PT * 0.9); y += 12.5 * PT * 1.4; }
+    place(21.0, S_NAME);
+    serif(S_NAME); color(INK); phrase(name, ML, y);
+    if (subtitle) { place(GAP.nameSub, S_SUB); sans("normal", S_SUB); color(ACCENT); phrase(C(subtitle), ML, y); }
     if (contacts.length) {
-      y += 1;
-      const size = 8.8, lh = size * PT * 1.7;
-      let cx = M;
-      font("helvetica", "normal", size);
-      const sepW = doc.getTextWidth("  |  ");
+      sans("normal", S_SMALL);
+      const sep = "  ·  ", sepW = phraseW(sep);
+      let cx = ML;
+      place(subtitle ? GAP.subContact : GAP.nameContact, S_SMALL);
       contacts.forEach((c, k) => {
-        const t = clean(c, dropped);
-        const w = 3.8 + doc.getTextWidth(t);
-        if (k > 0 && cx + sepW + w > M + W) { cx = M; y += lh; } else if (k > 0) { color(MUTED); doc.text("  |  ", cx, y + size * PT); cx += sepW; }
-        ensure(lh);
-        icon(contactKind(c), cx, y + size * PT * 0.62);
-        font("helvetica", "normal", size);
+        const t = C(c), w = phraseW(t);
+        // Like a browser: the separator stays at the end of a line and the next item wraps when it does not fit.
+        if (k > 0 && cx + w > ML + W) { cx = ML; place(LH_SMALL, S_SMALL); }
+        color(MUTED); phrase(t, cx, y);
+        if (k < contacts.length - 1) { phrase(sep, cx + w, y); }
         const url = linkFor(t, contactKind(c));
-        color(url && !/^tel:/.test(url) ? NAVY : TEXT);
-        doc.text(t, cx + 3.8, y + size * PT);
-        if (url) doc.link(cx, y, w, size * PT * 1.25, { url });
-        cx += w;
+        if (url) doc.link(cx, y - S_SMALL * 0.8, w, S_SMALL * 1.05, { url });
+        cx += w + (k < contacts.length - 1 ? sepW : 0);
       });
-      y += lh;
     }
+    prev = "contact";
 
     // ---------- body ----------
-    let section = "", afterTitle = false, pubNo = 0;
+    let section = "";
     const sectionIs = (rx) => rx.test(section);
+    const dotList = (v) => topSplit(v, ", ").join(" · ");
+    const gapFor = (kind) => {
+      if (prev === "heading") return GAP.afterHead;
+      if (kind === "title") return GAP.entry;
+      if (kind === "sub") return prev === "title" ? GAP.titleSub : prev === "sub" ? LH_SMALL : LH;
+      if (kind === "info") return prev === "title" ? GAP.titleInfo : LH;
+      if (kind === "bullet") return prev === "title" ? GAP.titleBullet : prev === "sub" || prev === "info" ? GAP.subBullet : prev === "bullet" ? LH : GAP.titleBullet;
+      if (kind === "skillsline") return prev === "title" ? GAP.titleSub : GAP.bulletSkills;
+      if (kind === "pub") return prev === "pub" ? GAP.pub : LH;
+      if (kind === "ref") return prev === "ref" ? GAP.ref : LH;
+      if (kind === "row") return prev === "row" ? GAP.row : LH;
+      if (kind === "para") return prev === "blank" ? LH + 7 : LH;
+      return LH;
+    };
+    let blank = false;
     for (; i < raw.length; i++) {
       const line = raw[i];
       const t = line.trim();
-      if (!t) { y += 1.2; afterTitle = false; continue; }
+      if (!t) { blank = true; continue; }
+      if (blank && prev === "para") prev = "blank";
+      blank = false;
 
       if (isHeadingText(t)) {
-        section = t.toLowerCase(); afterTitle = false; pubNo = 0;
-        y += 2.4; ensure(14);
-        doc.setDrawColor(NAVY[0], NAVY[1], NAVY[2]); doc.setLineWidth(0.55); doc.line(M, y, M + W, y);
-        y += 1.6;
-        font(SERIF, "semibold", 13.5); color(NAVY);
-        doc.text(clean(headCase(t), dropped, true), M + 0.5, y + 13.5 * PT * 0.85);
-        y += 13.5 * PT * 1.1;
-        doc.setDrawColor(RULE[0], RULE[1], RULE[2]); doc.setLineWidth(0.3); doc.line(M, y, M + W, y);
-        y += 1.8;
+        section = t.toLowerCase();
+        place(prev === "contact" ? 35.25 : GAP.toHead, S_HEAD, GAP.afterHead + LH * 2, true);
+        serif(S_HEAD); color(ACCENT); phrase(C(headCase(t)), ML, y);
+        prev = "heading";
         continue;
       }
 
-      // Publications: numbered, candidate surname bold, journal italic
+      // Publications: no numbers; the candidate's name bold, the journal italic, links grey
       if (sectionIs(/publication|paper|article/)) {
-        pubNo++;
         const lead = splitLead(t);
-        // The label is only shown when the reference does not already say it (keeps the reading order clean for an ATS).
-        const label = lead && !lead.body.toLowerCase().includes(lead.label.toLowerCase()) ? clean(lead.label, dropped) : "";
-        const body = clean((lead ? lead.body : t).replace(BULLET, "").replace(NUMBERED, ""), dropped);
+        let body = C((lead ? lead.body : t).replace(BULLET, "").replace(NUMBERED, ""));
+        if (lead && !body.toLowerCase().includes(lead.label.toLowerCase())) body += " (" + C(lead.label) + ")";
         const marks = [];
-        if (surname.length > 1) { const rx = new RegExp("\\b" + surname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:\\s+[A-Z]{1,3}\\.?)?", "g"); let m; while ((m = rx.exec(body))) marks.push([m.index, m.index + m[0].length, "bold"]); }
+        if (surname.length > 1) { const rx = new RegExp("\\b" + surname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:\\s+[A-Z]{1,3}\\b)?", "g"); let m; while ((m = rx.exec(body))) marks.push([m.index, m.index + m[0].length, "bold"]); }
         // Journal or book title: the sentence that names a journal, or the one right after "In: editors."
         const segs0 = []; { const rx = /(?:^|\.\s+)([A-Z][^.]*?(?:\.(?=\S)[^.]*?)*)(?=\.\s|\.?$|\s\(|;|,\s*(?:19|20)\d{2})/g; let m; while ((m = rx.exec(body))) { const st = m.index + m[0].indexOf(m[1]); segs0.push([st, st + m[1].length, m[1]]); if (rx.lastIndex === m.index) rx.lastIndex++; } }
         let jSeg = segs0.find((g) => /\b(?:Journal|Letters|Reports|Proceedings|Transactions|Communications|Nature|Science|Cell|Bioinformatics|Genome|Nucleic|PLOS|BMC|Frontiers|Scientific|Cancer Research|Chemistry)\b/.test(g[2]) && g[2].split(/\s+/).length <= 10 && !/\b(?:Evaluation|Synthesis|Analysis|Characterization|Integrating|Overcoming|Effects?)\b/.test(g[2]));
@@ -317,80 +358,110 @@
         if (jSeg) { let [a0, b0] = jSeg; const tail = body.slice(a0, b0).match(/\s*\((?:under review|in press|in preparation|submitted)\)\s*$/i); if (tail) b0 -= tail[0].length; marks.push([a0, b0, "italic"]); }
         marks.sort((a, b) => a[0] - b[0]);
         const segs = []; let p = 0;
-        marks.forEach(([a, b, s]) => { if (a < p) return; if (a > p) segs.push({ t: body.slice(p, a), s: "normal" }); segs.push({ t: body.slice(a, b), s }); p = b; });
-        if (p < body.length) segs.push({ t: body.slice(p), s: "normal" });
-        font("helvetica", "normal", 9.5); color(TEXT); ensure(5);
-        doc.text(pubNo + ".", M + 1.5, y + 9.5 * PT);
-        let lw = 0;
-        if (label) { font("helvetica", "italic", 9); lw = doc.getTextWidth(label) + 4; color(MUTED); doc.text(label, M + W, y + 9.5 * PT, { align: "right" }); color(TEXT); }
-        rich(segs, M + 7, W - 7 - lw, 9.5);
-        y += 0.8;
+        marks.forEach(([a, b, st]) => { if (a < p) return; if (a > p) segs.push({ t: body.slice(p, a) }); segs.push({ t: body.slice(a, b), s: st }); p = b; });
+        if (p < body.length) segs.push({ t: body.slice(p) });
+        rich(segs, ML, W, S_BODY, gapFor("pub"));
+        prev = "pub";
         continue;
       }
 
-      // References: the referee's name in bold, half a line between references
+      // References: the referee's name in semibold
       if (sectionIs(/reference|referee/)) {
-        const body = clean(t.replace(BULLET, "").replace(NUMBERED, ""), dropped);
+        const body = C(t.replace(BULLET, "").replace(NUMBERED, ""));
         const c = body.indexOf(", ");
-        const segs = c > 2 && c <= 50 ? [{ t: body.slice(0, c), s: "bold" }, { t: body.slice(c), s: "normal" }] : [{ t: body, s: "normal" }];
-        ensure(5);
-        rich(segs, M, W, 9.5);
-        y += 9.5 * PT * 0.66;
+        const segs = c > 2 && c <= 50 ? [{ t: body.slice(0, c), s: "semibold", c: INK }, { t: body.slice(c) }] : [{ t: body }];
+        rich(segs, ML, W, S_BODY, gapFor("ref"));
+        prev = "ref";
         continue;
       }
 
-      // Bullets
+      // Bullets: a 3 pt square at the margin (with an invisible bullet character for text readers), text indented
       if (BULLET.test(line) || NUMBERED.test(line)) {
-        const num = line.match(NUMBERED);
-        const body = clean(t.replace(BULLET, "").replace(NUMBERED, ""), dropped);
-        let segs = [{ t: body, s: "normal" }];
-        const pm = body.match(/^(.{3,45}?)\s+[–—]\s+/);
-        if (pm && (sectionIs(/conference|presentation|talk|poster|award|honou?r|grant|fellowship/) || /\d{4}/.test(pm[1]))) segs = [{ t: pm[1], s: "bold" }, { t: body.slice(pm[1].length), s: "normal" }];
-        font("helvetica", "normal", 9.5); color(TEXT); ensure(5);
-        if (num) doc.text(num[1] + ".", M + 2.5, y + 9.5 * PT); else doc.text("•", M + 2.8, y + 9.5 * PT);
-        rich(segs, M + 7, W - 7, 9.5);
-        y += 0.5;
+        const body = C(t.replace(BULLET, "").replace(NUMBERED, ""));
+        rich([{ t: body }], TEXT_X, ML + W - TEXT_X, S_BODY, gapFor("bullet"));
+        prev = "bullet";
+        bullets.push({ page: lastFirstPage, yFirst: lastFirstBaseline });
         continue;
       }
 
-      // Title row with right-aligned dates
+      // "Skills: ..." under a job: small label in the accent colour, list in grey
+      const sk = t.match(/^skills\s*[:·]\s*(.+)$/i);
+      if (sk && !sectionIs(/skill/)) {
+        rich([{ t: "Skills · ", c: ACCENT }, { t: C(sk[1]), c: MUTED }], ML, W, S_SMALL, gapFor("skillsline"), LH_SMALL, true);
+        prev = "skillsline";
+        continue;
+      }
+
+      // Title row with the date on the right: role in semibold, organisation in regular, department on a grey italic line
       let sd = splitDate(t);
       if (!sd) { const ld = splitLead(t); if (ld) sd = { title: ld.body, date: ld.label }; }
       if (sd && sd.title) {
-        y += 0.8;
-        const date = clean(sd.date, dropped);
-        font("helvetica", "normal", 9.5); const dw = doc.getTextWidth(date);
-        ensure(9);
-        const yTop = y;
-        let title = clean(sd.title, dropped), org = "";
-        font("helvetica", "bold", 9.8);
-        // A title that does not fit next to the date: role in bold on the date line, organisation on the next line.
-        if (doc.getTextWidth(title) > W - dw - 6) { const c = title.indexOf(", "); if (c > 2 && c <= 70) { org = title.slice(c + 2); title = title.slice(0, c); } }
-        rich([{ t: title, s: "bold" }], M, W - dw - 6, 9.8);
-        font("helvetica", "normal", 9.5); color(TEXT);
-        doc.text(date, M + W, yTop + 9.8 * PT, { align: "right" });
-        if (org) rich([{ t: org, s: "normal" }], M, W, 9.5);
-        afterTitle = true;
+        const date = C(sd.date);
+        let title = C(sd.title), info = "";
+        const g = title.match(/^(.*?)\.\s+((?:GPA|Grade|CGPA)\b.*)$/i);
+        if (g) { title = g[1]; info = g[2]; }
+        const parts = topSplit(title, ", ");
+        const role = parts.shift() || title;
+        let org = parts.join(", "), dept = "";
+        // Department, faculty, unit or group names before the organisation go to the grey italic line below.
+        const oi = parts.map((x) => ORG_RX.test(x)).lastIndexOf(true);
+        if (oi > 0) {
+          const d = parts.slice(0, oi).filter((x) => DEPT_RX.test(x));
+          if (d.length) { dept = d.join(", "); org = parts.filter((x) => !d.includes(x)).join(", "); }
+        }
+        sans("normal", S_SMALL);
+        const dw = phraseW(date);
+        rich([{ t: role, s: "semibold", c: INK }].concat(org ? [{ t: ", " + org }] : []), ML, W - dw - 14, S_BODY, gapFor("title"));
+        const curPage = doc.getNumberOfPages();
+        doc.setPage(lastFirstPage);
+        sans("normal", S_SMALL); color(MUTED); phrase(date, ML + W - dw, lastFirstBaseline);
+        doc.setPage(curPage);
+        prev = "title";
+        if (dept) { rich([{ t: dept, s: "italic", c: MUTED }], ML, W, S_SMALL, gapFor("sub"), LH_SMALL, true); prev = "sub"; }
+        if (info) { rich([{ t: info, c: MUTED }], ML, W, S_BODY, gapFor("info"), null, true); prev = "info"; }
         continue;
       }
 
-      // Skills table "Label: value"
+      // Skills rows "Label: a, b, c" and plain skill lists: label in semibold, items separated by middle dots
       const kv = t.match(/^([^:]{2,38}):\s+(.+)$/);
-      if (kv && sectionIs(/skill|tool|technolog|competenc|expertise|language/)) {
-        const yTop = y;
-        font("helvetica", "bold", 9.5);
-        const labelLines = doc.splitTextToSize(clean(kv[1] + ":", dropped), 50);
-        ensure(5);
-        color(TEXT); labelLines.forEach((l, k) => doc.text(l, M, yTop + 9.5 * PT + k * 9.5 * PT * 1.32));
-        rich(plain(kv[2]), M + 54, W - 54, 9.5);
-        y = Math.max(y, yTop + labelLines.length * 9.5 * PT * 1.32) + 0.5;
+      if (sectionIs(/skill|tool|technolog|competenc|expertise/)) {
+        const segs = kv ? [{ t: C(kv[1]) + ": ", s: "semibold" }, { t: C(dotList(kv[2])) }] : [{ t: C(dotList(t)) }];
+        rich(segs, ML, W, S_BODY, gapFor("row"));
+        prev = "row";
+        continue;
+      }
+      if (sectionIs(/language/)) {
+        rich([{ t: C(dotList(t)) }], ML, W, S_BODY, gapFor("para"));
+        prev = "para";
         continue;
       }
 
-      // Institution line right after a title row, or a normal paragraph
-      rich(plain(t), M, W, 9.5);
-      if (afterTitle) afterTitle = false;
+      // A line right after a title row is its department or institution (grey italic); anything else is a paragraph
+      // Grade lines under a degree: regular grey; any other line right after a title row: grey italic department line
+      if ((prev === "title" || prev === "sub" || prev === "info") && /^(?:GPA|CGPA|Grade)\b/i.test(t)) {
+        rich([{ t: C(t), c: MUTED }], ML, W, S_BODY, gapFor("info"), null, true);
+        prev = "info";
+        continue;
+      }
+      if (prev === "title" || prev === "sub") {
+        rich([{ t: C(t), s: "italic", c: MUTED }], ML, W, S_SMALL, gapFor("sub"), LH_SMALL, true);
+        prev = "sub";
+        continue;
+      }
+      rich([{ t: C(t) }], ML, W, S_BODY, gapFor("para"));
+      prev = "para";
     }
+
+    // Bullet squares (drawn after the text so page changes inside a bullet are handled)
+    const pages = doc.getNumberOfPages();
+    for (const b of bullets) {
+      doc.setPage(b.page);
+      doc.setFillColor(TEXT[0], TEXT[1], TEXT[2]);
+      doc.rect(BULLET_X, b.yFirst - 4.5, 3, 3, "F");
+      sans("normal", S_BODY); color(TEXT);
+      doc.text("•", BULLET_X, b.yFirst, { renderingMode: "invisible" });
+    }
+    doc.setPage(pages);
 
     doc.setProperties({ title: (name || "CV") + " CV", subject: "Curriculum vitae", creator: "" });
     const file = (name || "CV").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") + "_CV.pdf";

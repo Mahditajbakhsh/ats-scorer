@@ -199,8 +199,8 @@
   function hasR(raw) {
     const t = String(raw || "");
     const pats = [
-      /(?:Python|python|SQL|Bash|bash|MATLAB|Matlab|Perl|Julia|Java|C\+\+|SAS|Stata)\s*(?:,|\/|and|&|or)\s*R(?![A-Za-z0-9&])/,
-      /(?<![A-Za-z0-9.&])R\s*(?:,|\/|and|or|&)\s*(?:Python|python|SQL|Bash|bash|MATLAB|Matlab|Perl|Bioconductor|RStudio)/,
+      /(?:Python|python|SQL|Bash|bash|MATLAB|Matlab|Perl|Julia|Java|C\+\+|SAS|Stata)\s*(?:,|\/|and|&|or|\u00b7|\u2022|\||;)\s*R(?![A-Za-z0-9&])/,
+      /(?<![A-Za-z0-9.&])R\s*(?:,|\/|and|or|&|\u00b7|\u2022|\||;)\s*(?:Python|python|SQL|Bash|bash|MATLAB|Matlab|Perl|Bioconductor|RStudio)/,
       /(?<![A-Za-z0-9.&])R\s+(?:programming|language|scripting|scripts?|packages?|statistical|Shiny|environment|code)/i,
       /(?:languages?|programming|software|tools)\s*:\s*[^\n]*?(?<![A-Za-z0-9.&])R(?![A-Za-z0-9&'’.])/i,
       /\bin R\b(?!&)/,
@@ -836,7 +836,8 @@
   // Lines of src whose words are not found, in order, anywhere in back (used to verify the PDF and the improved text).
   const RANGE_RE_LEAD = /^\s*(?:(?:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?\d{4}|\d{1,2}[\/.]\d{4}|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?)\s*[\-–—]\s*(?:(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?\d{4}|\d{1,2}[\/.]\d{4}|present|current|now|ongoing)\b/i;
   function missingLines(src, back) {
-    const key = (x) => String(x || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    // List numbers and bullets are layout, not content.
+    const key = (x) => String(x || "").replace(/^\s*(?:\d{1,2}[.)]|[•\-*▪●◦·])\s+/, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const hay = " " + key(back) + " ";
     const found = (x) => { const k = key(x); return !k || hay.includes(" " + k + " "); };
     // A line may be laid out in another order (a date column moved to the right), so its column parts are checked one by one.
@@ -845,7 +846,10 @@
     const LBL = new RegExp(RANGE_RE_LEAD.source.replace("^\\s*", "") + "|\\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?\\s+)?(?:19|20)\\d{2}\\b|\\b(?:under review|in preparation|in press|submitted|accepted|forthcoming|preprint)\\b", "gi");
     const hay2 = " " + key(String(back || "").replace(LBL, " ")) + " ";
     const found2 = (x) => { const k = key(x.replace(LBL, " ")); return !k || hay2.includes(" " + k + " "); };
-    return String(src || "").replace(/\r/g, "").split("\n").map((x) => x.trim()).filter((x) => key(x) && !found(x) && !parts(x).every(found) && !found2(x));
+    // A title row may also be laid out with its comma-separated parts on two lines (department below the role): every part must be there.
+    const commaParts = (x) => x.replace(LBL, "  ").split(/,\s+|\s{2,}|\.\s+(?=[A-Z])/).map((p) => p.trim()).filter((p) => key(p));
+    const foundParts = (x) => { const ps = commaParts(x); return ps.length > 1 && ps.every(found2); };
+    return String(src || "").replace(/\r/g, "").split("\n").map((x) => x.trim()).filter((x) => key(x) && !found(x) && !parts(x).every(found) && !found2(x) && !foundParts(x));
   }
 
   // ---------- In-place editing: the CV as blocks (header + sections) ----------

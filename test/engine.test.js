@@ -333,3 +333,8 @@ test("every section can be found and edited by its key, and new sections go befo
   assert.match(x, /\n\nPROJECTS\nATS Scorer\n\nREFERENCES/);
   assert.deepEqual(ATS.missingLines(cv.replace("jane@example.org", ""), x), []);
 });
+
+test("R is found in lists separated by middle dots, bars or semicolons", () => {
+  for (const t of ["Programming: Python · R · Bash", "Tools: R | Python", "Python; R; SQL", "Python, R, SQL"]) assert.ok(ATS.hasR(t), t);
+  assert.ok(!ATS.hasR("Worked in R&D department"));
+});

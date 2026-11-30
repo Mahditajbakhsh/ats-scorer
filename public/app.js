@@ -33,6 +33,42 @@ const tidyUrl = (u) => String(u).replace(/^https?:\/\//i, "").replace(/^www\./i,
 // A line that begins a new item and must never be glued to the line above it.
 const NEW_ITEM_RX = /^\s*(?:[•\-*▪●◦·]\s|(?:Dr|Prof|Professor|Mr|Ms|Mrs)\.?\s|\d{1,2}[.)]\s|[A-Z][A-Za-z &\/()]{1,38}:\s|(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\b|(?:Under review|In preparation|In press|Submitted|Accepted|Forthcoming|Preprint)\b)/;
 
+// Small filled shapes on a page (bullet markers drawn as squares or dots), in the same coordinates as the text.
+async function bulletMarks(page){
+  const out = [];
+  try {
+    const ops = await page.getOperatorList(), O = pdfjsLib.OPS;
+    let ctm = [1, 0, 0, 1, 0, 0];
+    const stack = [];
+    const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+    const pt = (x, y) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]];
+    let box = null;
+    for (let k = 0; k < ops.fnArray.length; k++) {
+      const fn = ops.fnArray[k], a = ops.argsArray[k];
+      if (fn === O.save) stack.push(ctm.slice());
+      else if (fn === O.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (fn === O.transform) ctm = mul(ctm, a);
+      else if (fn === O.constructPath) {
+        const sub = a[0], co = a[1];
+        let j = 0, xs = [], ys = [];
+        for (const op of sub) {
+          const n = op === O.rectangle ? 4 : op === O.curveTo ? 6 : op === O.curveTo2 || op === O.curveTo3 ? 4 : op === O.closePath ? 0 : 2;
+          const c = co.slice(j, j + n); j += n;
+          const pts = op === O.rectangle ? [[c[0], c[1]], [c[0] + c[2], c[1] + c[3]]] : [];
+          if (op !== O.rectangle) for (let q = 0; q + 1 < c.length; q += 2) pts.push([c[q], c[q + 1]]);
+          pts.forEach(([x, y]) => { const p2 = pt(x, y); xs.push(p2[0]); ys.push(p2[1]); });
+        }
+        box = xs.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : null;
+      } else if ((fn === O.fill || fn === O.eoFill || fn === O.fillStroke || fn === O.eoFillStroke) && box) {
+        const w = box[2] - box[0], h = box[3] - box[1];
+        if (w >= 1.2 && w <= 6.5 && h >= 1.2 && h <= 6.5 && Math.abs(w - h) <= 1.5) out.push({ x0: box[0], x1: box[2], cy: (box[1] + box[3]) / 2 });
+        box = null;
+      } else if (fn === O.endPath) box = null;
+    }
+  } catch (e) { /* no shapes: nothing to add */ }
+  return out;
+}
+
 async function readPdf(buf){
   if (!setupPdf()) throw new Error(T("pdfLibErr"));
   const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
@@ -44,6 +80,7 @@ async function readPdf(buf){
     const tc = await page.getTextContent();
     let links = [];
     try { links = (await page.getAnnotations()).filter((a) => a.subtype === "Link" && a.url && a.rect); } catch (e) {}
+    const marks = await bulletMarks(page);
     const rows = new Map();
     for (const it of tc.items) {
       if (!it.str || !it.str.trim()) { continue; }
@@ -78,7 +115,10 @@ async function readPdf(buf){
         prevEnd = it.x + it.w;
       }
       if (items.length > 1) { multiItemLines++; if (split) splitLines++; }
-      out.push({ y, x0: items[0].x, x1: prevEnd, h: Math.max(...items.map((i) => i.h)), text: line.replace(/\s+$/, "") });
+      const row = { y, x0: items[0].x, x1: prevEnd, h: Math.max(...items.map((i) => i.h)), text: line.replace(/\s+$/, "") };
+      // A small filled square or dot just left of the line is a bullet drawn as a shape (no bullet character in the text).
+      if (!/^\s*[•\-*▪●◦·]/.test(row.text) && !/@|\s[|·]\s/.test(row.text) && marks.some((m) => m.x1 <= row.x0 + 1 && row.x0 - m.x1 < 16 && m.cy >= y - 3 && m.cy <= y + row.h + 3)) row.text = "• " + row.text.trim();
+      out.push(row);
     }
     pages.push({ rows: out, width: vp.width });
   }
@@ -100,12 +140,16 @@ async function readPdf(buf){
     for (let i = 1; i < pg.rows.length; i++) steps.push(pg.rows[i - 1].y - pg.rows[i].y);
     steps.sort((a, b) => a - b);
     const step = steps.length ? steps[Math.floor(steps.length / 2)] : 14;
+    // The left edge of the text block, and the usual text height (to tell headlines and small print apart)
     let cur = null;
     for (const r of pg.rows) {
       const nt = r.text.trim();
-      const full = cur && cur.x1 >= right - pg.width * 0.07;
+      // A line counts as full if it reaches the right edge, or if the next line's first word would not have fitted on it.
+      const firstWord = (r.text.trim().split(/\s+/)[0] || "");
+      const firstW = (r.x1 - r.x0) * firstWord.length / Math.max(1, r.text.length);
+      const full = cur && (cur.x1 >= right - pg.width * 0.07 || cur.x1 + firstW + 4 > right);
       const hanging = cur && r.x0 > cur.x0 + 5; // continuation indented under the text, e.g. after a bullet or a date column
-      const glue = cur && cur.y - r.y <= step * 1.6 && r.x0 >= cur.x0 - 2 && !NEW_ITEM_RX.test(r.text) && !ATS.isHeadingLike(r.text) &&
+      const glue = cur && cur.y - r.y <= step * 1.6 && r.x0 >= cur.x0 - 2 && !NEW_ITEM_RX.test(r.text) && !ATS.isHeadingLike(r.text) && Math.abs(cur.h - r.h) <= 1.2 &&
         !/(?:@\S+|https?:\S+|www\.\S+)$/.test(cur.text) && !/\s{2,}\S.{0,24}$/.test(cur.text) && !/(?:(?:19|20)\d{2}|[\-\u2013\u2014]\s*(?:present|current|ongoing|now))\s*$/i.test(cur.text) &&
         !(/\s\|\s/.test(cur.text) && /\s\|\s/.test(r.text)) && !/\b[\w-]+\.(?:com|org|net|io|fi|edu|ac\.[a-z]{2}|co\.[a-z]{2})(?:\/\S*)?$/i.test(cur.text) &&
         (/^[a-z(]/.test(nt) || (full && (!/[.!?]$/.test(cur.text) || hanging)));
@@ -620,6 +664,9 @@ $("cv").addEventListener("input", () => {
   }, 600);
 });
 $("cv").addEventListener("blur", () => { cvSession = false; });
+// Justified or left-aligned PDF text, remembered in this browser
+try { const j = localStorage.getItem("ats_justify"); if (j !== null) $("pdfJustify").checked = j === "1"; } catch (e) {}
+$("pdfJustify").addEventListener("change", () => { try { localStorage.setItem("ats_justify", $("pdfJustify").checked ? "1" : "0"); } catch (e) {} });
 $("cvPdf").addEventListener("click", () => { if (lastInputs) exportPdf($("cv").value, $("cvPdfMsg"), $("cvPdf"), null); });
 
 // ---------- Language switch ----------
@@ -864,7 +911,7 @@ async function exportPdf(text, msg, btn, kept){
   pdfBusy = true; btn.disabled = true;
   msg.innerHTML = '<span class="spinner"></span> ' + esc(T("pdfBuilding"));
   try {
-    const { doc, file, dropped } = await CVPDF.build(text);
+    const { doc, file, dropped } = await CVPDF.build(text, { justify: $("pdfJustify").checked });
     const buf = doc.output("arraybuffer");
     doc.save(file);
     const back = await readPdf(buf.slice(0));

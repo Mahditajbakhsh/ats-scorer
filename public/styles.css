@@ -202,3 +202,4 @@ html[dir=rtl] .sbar-labels{letter-spacing:0}
 .secedit select{min-width:260px}
 .secedit #secNew{flex:1;min-width:200px}
 .secedit textarea{min-height:200px}
+.jcheck{display:inline-flex;align-items:center;gap:6px;cursor:pointer}

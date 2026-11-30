@@ -55,3 +55,15 @@ test("email: missing AI binding gives 503, status reports email flag", async () 
   const st = await (await worker.fetch(new Request("https://x.test/api/status"), { AI: {}, ACCESS_TOKEN: "x" })).json();
   assert.deepStrictEqual(st, { ai: false, email: true, auth: true });
 });
+
+test("API routes stay closed when no access password is configured on the server", async () => {
+  for (const path of ["/api/analyze", "/api/improve", "/api/email"]) {
+    const env = { ANTHROPIC_API_KEY: "k", AI: fakeAI([]) };
+    const req = new Request("https://x.test" + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jd: JD, cv: words(40), facts: FACTS }) });
+    const r = await worker.fetch(req, env);
+    assert.strictEqual(r.status, 503, path);
+    assert.strictEqual(env.AI.calls.length, 0, path + ": model not called");
+  }
+  const st = await (await worker.fetch(new Request("https://x.test/api/status"), { ANTHROPIC_API_KEY: "k", AI: {} })).json();
+  assert.deepStrictEqual(st, { ai: false, email: false, auth: true });
+});

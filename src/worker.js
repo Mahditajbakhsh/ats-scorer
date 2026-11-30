@@ -7,9 +7,10 @@
 //
 // Secrets (set with `npx wrangler secret put NAME`):
 //   ANTHROPIC_API_KEY  required for /api/analyze
-//   ACCESS_TOKEN       optional; when set, /api/analyze needs "Authorization: Bearer <token>"
+//   ACCESS_TOKEN       required for /api/analyze, /api/improve and /api/email ("Authorization: Bearer <token>");
+//                      without it those routes answer 503, so nobody can spend the owner's API credit
 // Vars (wrangler.toml [vars]):
-//   MODEL              Anthropic model id
+//   MODEL              Anthropic model id (set in the Cloudflare dashboard, kept across deploys by keep_vars)
 //   ANTHROPIC_VERSION  API version header (default 2026-10-21)
 //   ANTHROPIC_BASE_URL optional, e.g. a Cloudflare AI Gateway URL
 //   MAX_CV_CHARS, MAX_JD_CHARS
@@ -17,14 +18,14 @@
 import { fetchJobAd, JobAdError } from "./jobad.js";
 
 const DEFAULT_BASE_URL = "https://api.anthropic.com";
-const DEFAULT_API_VERSION = "2026-10-21"; // current version per the Anthropic API versioning docs (checked Nov 2026)
+const DEFAULT_API_VERSION = "2026-10-21"; // current Anthropic API version (checked Nov 2026)
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/api/status") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      return json({ ai: Boolean(env.ANTHROPIC_API_KEY), email: Boolean(env.AI), auth: Boolean(env.ACCESS_TOKEN) });
+      return json({ ai: Boolean(env.ANTHROPIC_API_KEY && env.ACCESS_TOKEN), email: Boolean(env.AI && env.ACCESS_TOKEN), auth: true });
     }
     if (url.pathname === "/api/email") {
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -59,11 +60,13 @@ export default {
 async function guard(request, env, opts = {}) {
   const needKey = opts.needKey !== false, needCv = opts.needCv !== false;
   if (needKey && !env.ANTHROPIC_API_KEY) return json({ error: "ANTHROPIC_API_KEY is not configured on the server" }, 503);
-  if (env.ACCESS_TOKEN) {
-    const auth = request.headers.get("authorization") || "";
-    const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-    if (!(await safeEqual(given, env.ACCESS_TOKEN))) return json({ error: "Unauthorized" }, 401);
-  }
+  if (needKey && !env.MODEL) return json({ error: "MODEL is not configured on the server" }, 503);
+  // Fail closed: without an access password on the server, routes that spend the owner's API credit stay shut.
+  // Anyone who wants these features runs their own copy with their own key and password.
+  if (!env.ACCESS_TOKEN) return json({ error: "ACCESS_TOKEN is not configured on the server, so this route is closed" }, 503);
+  const auth = request.headers.get("authorization") || "";
+  const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  if (!(await safeEqual(given, env.ACCESS_TOKEN))) return json({ error: "Unauthorized" }, 401);
   const len = Number(request.headers.get("content-length") || 0);
   if (len > 250_000) return json({ error: "Request too large" }, 413);
   let body;
@@ -94,7 +97,7 @@ async function callModel(env, system, user, maxTokens, schema) {
         "anthropic-version": env.ANTHROPIC_VERSION || DEFAULT_API_VERSION,
       },
       body: JSON.stringify({
-        model: env.MODEL || "MODEL_ID",
+        model: env.MODEL,
         max_tokens: maxTokens,
         system,
         output_config: { format: { type: "json_schema", schema } },

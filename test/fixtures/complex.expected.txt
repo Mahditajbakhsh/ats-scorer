@@ -1,0 +1,11 @@
+Alex Example
+alex.example@example.com · linkedin.com/in/alex-example· Testville
+My Journey
+Data Analyst, Example Labs Oy   2022 – Present
+• Worked in the field of laboratory data quality.
+• Used statistical models for measurement data.
+Toolbox
+Python, R, SQL
+Python Python Python Kubernetes Kubernetes
+Education
+MSc in Statistics, University of Testville   2017 – 2019

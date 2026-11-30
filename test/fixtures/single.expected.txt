@@ -1,0 +1,17 @@
+Alex Example
+Data Analyst alex.example@example.com · +358 40 000 0000 · Testville, Finland · github.com/alex-example
+Profile
+Data analyst with experience in Python, SQL and statistical modelling of laboratory data.
+Experience
+Data Analyst, Example Labs Oy   Jan 2022 – Present
+• Built Python pipelines that clean and validate laboratory measurements.
+• Maintained SQL reports for the quality team.
+Research Assistant, University of Testville   2019 – 2021
+• Analysed RNA-seq data in R with DESeq2.
+• Wrote documentation for the analysis workflow.
+Education
+MSc in Statistics, University of Testville   2017 – 2019
+Skills
+Python, R, SQL, Git, Docker, Statistics
+Languages
+English (C1), Finnish (B1)

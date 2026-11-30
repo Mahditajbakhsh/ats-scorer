@@ -9,6 +9,7 @@
     "test": "node --test"
   },
   "devDependencies": {
+    "pdfjs-dist": "3.11.174",
     "wrangler": "^4.0.0"
   }
 }

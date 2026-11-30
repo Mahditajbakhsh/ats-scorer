@@ -1,0 +1,12 @@
+Alex Example
+Profile
+Data analyst with experience in Python, SQL and statistical modelling of laboratory data.
+Experience
+Data Analyst, Example Labs Oy   2022 – Present
+• Built Python pipelines that clean and validate laboratory measurements.
+• Maintained SQL reports for the quality team.
+
+Education
+MSc in Statistics, University of Testville   2017 – 2019
+Skills
+Python, R, SQL, Git, Docker

@@ -5,7 +5,7 @@
 //   dates, contact details and secondary lines 8.78 #69655d, square bullets, margins 50.25 / 46.5.
 (function (root) {
   "use strict";
-  const JSPDF_URL = "https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js";
+  const JSPDF_URL = "vendor/jspdf/jspdf.umd.min.js";
   const FONT_FILES = {
     Newsreader: { normal: "fonts/Newsreader-Medium.ttf" },
     Geist: { normal: "fonts/Geist-400Regular.ttf", italic: "fonts/Geist-400Regular_Italic.ttf", semibold: "fonts/Geist-600SemiBold.ttf", bold: "fonts/Geist-700Bold.ttf" },

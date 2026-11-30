@@ -10,6 +10,7 @@ Live: https://ats-scorer.mahditajbakhsh71.workers.dev
 * **Knockout criteria** (required language, degree, years of experience, work permit, driving licence) are shown separately from the score as pass, fail or unknown. Missing information counts as unknown, not as a fail. (Idea from [sliday/resume-job-matcher](https://github.com/sliday/resume-job-matcher).)
 * **Date consistency:** end before start, future dates, mixed date formats and gaps of more than 6 months. Study periods are not counted as gaps. (A similar criterion exists in [srbhr/Resume-Matcher](https://github.com/srbhr/Resume-Matcher).)
 * **Job ad from a link:** paste the link of a job ad and its text is fetched by the Worker, without any AI model or API key. Oracle Recruiting (Oracle Cloud HCM), Workday, Greenhouse, Lever and SmartRecruiters ads are read through the public JSON endpoints their own pages use; other sites through the schema.org JobPosting data most job pages embed, or the main text of the page. Pages that build their content only with JavaScript and embed no job data are reported, and the text can then be pasted by hand. Only public http(s) addresses are fetched.
+* **ATS parsing simulator** (`public/atsparse.js`, `public/docxzip.js`): shows the CV as a simple parser reads it, with numbered lines, and lists the problems with where they are (page and line), an example of the text, why it matters and what to change. Everything runs in the browser. PDF: two columns side by side (found from a vertical gap with the right-hand text starting at the same x on many rows, so a right-aligned date column does not count), tables (crossing border lines, or three or more blocks lined up on three or more rows), text stored in the file in a different order than shown, lines repeated at the top or bottom of every page, text marked as page decoration in tagged PDFs, pages that are only a picture, pictures, very small text, words such as "LinkedIn" whose address is only in the link, icon characters, unreadable characters and joined letters such as "ﬁ". DOCX (read straight from the file's XML, not through mammoth): text in the Word header or footer (higher risk when it holds the contact details), text boxes, tables with their rows and columns, Word's column layout, pictures, symbol-font characters and link words. For every file: missing standard headings, headings with unusual names and missing contact details. It is a model of a simple parser, not of any particular ATS; the page says so. The findings also feed the existing readability part of the score (columns, tables, text boxes).
 * **File checks:** PDF and DOCX are parsed in the browser (pdf.js, mammoth). When a PDF is read, lines that only broke because they reached the right edge are joined again, running headers and footers (such as "Name | 1") are removed, and words like LinkedIn or GitHub that carry a link are replaced by the link address. Image-only PDFs, likely multi-column layouts, tables and icon glyphs are flagged, and the extracted text is shown as an ATS parser would see it.
 * **Semantic analysis** through `/api/analyze`: an LLM checks every requirement of the ad against the CV and must quote the CV as evidence. The Anthropic API key stays on the server.
 * **CV improvement** through `/api/improve`: missing keywords are turned into questions, and only items the user confirms are used. Every suggested line must cite its source, either a numbered CV line (`L#`) or a confirmed answer (`U#`). The browser re-checks each suggestion and rejects it if it contains a number, known skill or acronym that is not in its sources; unsupported seniority words such as "led" or "managed" get a warning. Scores before and after are compared. (Idea from [ebarti/JobCtrl](https://github.com/ebarti/JobCtrl); idea only, no code.)
@@ -29,11 +30,15 @@ public/            static files (Workers Static Assets)
   i18n.js          interface strings in Persian and English
   styles.css
   engine.js        rule-based scoring engine (no dependencies, also runs in Node)
-  app.js           interface, PDF/DOCX reading, API calls
+  atsparse.js      ATS parsing simulator and the PDF reader (no DOM, also runs in Node)
+  docxzip.js       reads the XML parts of a .docx file without a library (also runs in Node)
+  app.js           interface and API calls
+  vendor/          pdf.js, mammoth and jsPDF served from this app, with their licences
   pdf.js           PDF export of the improved CV
   fonts/           Newsreader and Geist subsets and their kerning pairs for the PDF (SIL OFL 1.1)
 src/worker.js      /api/status, /api/analyze, /api/improve and /api/email
-test/              engine tests (node --test)
+test/              engine, Worker, job ad and simulator tests (node --test)
+  fixtures/        synthetic test CVs (fictional people) and the HTML they are built from
 wrangler.toml
 ```
 
@@ -41,7 +46,7 @@ wrangler.toml
 
 * A Cloudflare account
 * Node.js 18 or later
-* An API key from the Anthropic Console (only for semantic analysis and CV improvement; API usage is billed separately from a subscription)
+* An Anthropic API key (only for semantic analysis and CV improvement; API usage is billed separately)
 * Workers AI (for the application email) is enabled through the `[ai]` binding in `wrangler.toml`; no key is needed
 
 ## Setup
@@ -79,15 +84,16 @@ npm test                         # engine and Worker route tests
 
 | Variable | Default | Description |
 |---|---|---|
-| `MODEL` | `MODEL_ID` | Model id; `MODEL_ID` for more thorough analysis, `MODEL_ID` for lower cost |
-| `ANTHROPIC_VERSION` | `2026-10-21` | API version header (per the Anthropic API versioning docs, November 2026) |
+| `MODEL` | none | Anthropic model id. Set it as a variable in the Cloudflare dashboard (Workers › ats-scorer › Settings › Variables); `keep_vars = true` keeps it across deploys. Without it the AI routes answer 503 |
+| `ANTHROPIC_VERSION` | `2026-10-21` | Anthropic API version header (current in November 2026) |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Optional, e.g. to route through Cloudflare AI Gateway |
 | `MAX_CV_CHARS` / `MAX_JD_CHARS` | `18000` / `12000` | Maximum text length sent to the model |
 | `EMAIL_MODEL` | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | Workers AI model for the application email |
 
 ## Security
 
-* `ACCESS_TOKEN` stops other people from using your API key. It is compared in constant time in the Worker.
+* `ACCESS_TOKEN` stops other people from using your API key. It is compared in constant time in the Worker. The routes that cost money (`/api/analyze`, `/api/improve`, `/api/email`) stay closed (HTTP 503) when no `ACCESS_TOKEN` is set, so a copy deployed without a password cannot spend the key. Anyone who wants these features runs their own copy with their own key.
+* CV files are read in the browser and never uploaded. The libraries that read them are served from this app (`public/vendor/`), not from a CDN. Files over 15 MB are refused; the .docx reader limits the number of parts and their decompressed size, and checks sizes before decompressing.
 * To lock the whole app, not only the API, enable Cloudflare Access (Zero Trust) on the domain. This is the best option for a personal app.
 * Model output is reduced to known fields before it reaches the page, and the page escapes all text.
 * Job ad and CV text are passed to the model as data with an instruction to ignore any instructions inside them.
@@ -95,10 +101,11 @@ npm test                         # engine and Worker route tests
 ## Embedding in another app
 
 1. **Separate Worker on a subdomain**, e.g. `ats.yourdomain.com` (Cloudflare dashboard: Workers › Settings › Domains & Routes). The simplest option.
-2. **Inside an existing Worker:** copy `public/` into a folder such as `public/ats/` and add the `/api/status`, `/api/analyze` and `/api/improve` routes from `src/worker.js` to your router. URLs in `app.js` are relative (`api/status`), so if the page lives under `/ats/`, serve the API under `/ats/api/...` or change the paths in `app.js`.
+2. **Inside an existing Worker:** copy `public/` (including `public/vendor/`) into a folder such as `public/ats/` and add the `/api/status`, `/api/analyze` and `/api/improve` routes from `src/worker.js` to your router. URLs in `app.js` are relative (`api/status`), so if the page lives under `/ats/`, serve the API under `/ats/api/...` or change the paths in `app.js`.
 
 ## Notes
 
-* pdf.js (3.11.174), mammoth (1.6.0) and jsPDF (2.5.2) are loaded from jsDelivr; jsPDF only when a PDF is downloaded.
+* pdf.js (3.11.174, Apache-2.0), mammoth (1.6.0, BSD-2-Clause) and jsPDF (2.5.2, MIT) are copied unchanged into `public/vendor/` with their licences; jsPDF is loaded only when a PDF is downloaded. `pdfjs-dist` of the same version is a development dependency, used only by the tests to read the test PDFs.
+* The test PDFs in `test/fixtures/` are built from the HTML files in `test/fixtures/src/` with `build.sh` (Chrome and Python with Pillow). All people and contact details in them are fictional. `*.expected.txt` holds the text the reader must produce for each of them, so a change to the reader that alters its output fails the tests.
 * The PDF fonts are subsets of Newsreader (The Newsreader Project Authors; a static Medium (500) instance at optical size 18, the weight and optical size the reference CV uses) and Geist (The Geist Project Authors), both under the SIL Open Font License 1.1; `fonts/kern.json` holds their kerning pairs, extracted with HarfBuzz. The licence texts are in `public/fonts/`.
 * The weights and thresholds are design choices of this tool, not official numbers of any ATS. The real algorithms of Workday, Taleo and others are not public. Details are in the "How the score is calculated" section of the page. Use the score to compare versions of your own CV for one ad, not to predict an outcome.

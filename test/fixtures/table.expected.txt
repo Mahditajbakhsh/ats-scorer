@@ -1,0 +1,11 @@
+Alex Example
+alex.example@example.com · +358 40 000 0000 · Testville, Finland
+Experience
+Period   Role   Organisation
+2022 – Present   Data Analyst   Example Labs Oy
+2019 – 2021   Research Assistant   University of Testville
+2018 – 2019   Intern   Sample Analytics Ab
+Education
+2017 – 2019   MSc in Statistics   University of Testville
+Skills
+Python, R, SQL, Git, Docker

@@ -10,202 +10,49 @@ let cvInfoState = null; // { name, pages, words, emptyText, multiColumn, tables 
 
 I18N.applyStatic();
 
-// ---------- pdf.js setup ----------
+// ---------- pdf.js setup (served from this app, see vendor/README.md) ----------
 function setupPdf(){
   if (!window.pdfjsLib) return false;
   if (setupPdf.done) return true;
-  const src = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
-  try {
-    const blob = new Blob(["importScripts('" + src + "');"], { type: "application/javascript" });
-    pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(URL.createObjectURL(blob));
-  } catch (e) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = src;
-  }
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.js", document.baseURI).href;
   setupPdf.done = true;
   return true;
 }
 
-const SAME_ROW_RX = /^(?:(?:[A-Za-z]{3,9}\.?\s+)?\d{4}|\d{1,2}[\/.]\d{4})(?:\s*(?:-|\u2013|\u2014|to)\s*(?:(?:[A-Za-z]{3,9}\.?\s+)?\d{4}|\d{1,2}[\/.]\d{4}|present|current|now|ongoing))?$/i;
-
-// Words that are often shown instead of the real link address in a CV header.
-const LINK_WORDS = [["linkedin", /linkedin\.com/i], ["github", /github\.com/i], ["google scholar", /scholar\.google/i], ["researchgate", /researchgate\.net/i], ["website", /./], ["portfolio", /./], ["homepage", /./]];
-const tidyUrl = (u) => String(u).replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/+$/, "");
-// A line that begins a new item and must never be glued to the line above it.
-const NEW_ITEM_RX = /^\s*(?:[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s|(?:Dr|Prof|Professor|Mr|Ms|Mrs)\.?\s|\d{1,2}[.)]\s|[A-Z][A-Za-z &\/()]{1,38}:\s|(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\b|(?:Under review|In preparation|In press|Submitted|Accepted|Forthcoming|Preprint)\b)/;
-
-// Small filled shapes on a page (bullet markers drawn as squares or dots), in the same coordinates as the text.
-async function bulletMarks(page){
-  const out = [];
-  try {
-    const ops = await page.getOperatorList(), O = pdfjsLib.OPS;
-    let ctm = [1, 0, 0, 1, 0, 0];
-    const stack = [];
-    const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
-    const pt = (x, y) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]];
-    let box = null;
-    for (let k = 0; k < ops.fnArray.length; k++) {
-      const fn = ops.fnArray[k], a = ops.argsArray[k];
-      if (fn === O.save) stack.push(ctm.slice());
-      else if (fn === O.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
-      else if (fn === O.transform) ctm = mul(ctm, a);
-      else if (fn === O.constructPath) {
-        const sub = a[0], co = a[1];
-        let j = 0, xs = [], ys = [];
-        for (const op of sub) {
-          const n = op === O.rectangle ? 4 : op === O.curveTo ? 6 : op === O.curveTo2 || op === O.curveTo3 ? 4 : op === O.closePath ? 0 : 2;
-          const c = co.slice(j, j + n); j += n;
-          const pts = op === O.rectangle ? [[c[0], c[1]], [c[0] + c[2], c[1] + c[3]]] : [];
-          if (op !== O.rectangle) for (let q = 0; q + 1 < c.length; q += 2) pts.push([c[q], c[q + 1]]);
-          pts.forEach(([x, y]) => { const p2 = pt(x, y); xs.push(p2[0]); ys.push(p2[1]); });
-        }
-        box = xs.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : null;
-      } else if ((fn === O.fill || fn === O.eoFill || fn === O.fillStroke || fn === O.eoFillStroke) && box) {
-        const w = box[2] - box[0], h = box[3] - box[1];
-        if (w >= 1.2 && w <= 6.5 && h >= 1.2 && h <= 6.5 && Math.abs(w - h) <= 1.5) out.push({ x0: box[0], x1: box[2], cy: (box[1] + box[3]) / 2 });
-        box = null;
-      } else if (fn === O.endPath) box = null;
-    }
-  } catch (e) { /* no shapes: nothing to add */ }
-  return out;
-}
-
+// ---------- reading files (logic in atsparse.js and docxzip.js; nothing leaves the browser) ----------
+let cvSim = null; // ATS parsing simulation of the CV
 async function readPdf(buf){
   if (!setupPdf()) throw new Error(T("pdfLibErr"));
-  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-  let splitLines = 0, multiItemLines = 0;
-  const pages = [];
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const vp = page.getViewport({ scale: 1 });
-    const tc = await page.getTextContent();
-    let links = [];
-    try { links = (await page.getAnnotations()).filter((a) => a.subtype === "Link" && a.url && a.rect); } catch (e) {}
-    const marks = await bulletMarks(page);
-    const rows = new Map();
-    for (const it of tc.items) {
-      if (!it.str || !it.str.trim()) { continue; }
-      const x = it.transform[4], yb = it.transform[5], w = it.width || 0, h = it.height || Math.abs(it.transform[3]) || 10;
-      let str = it.str;
-      // Replace "LinkedIn", "GitHub" and similar words with the address of the link drawn over them.
-      for (const [word, host] of LINK_WORDS) {
-        const k = str.toLowerCase().indexOf(word);
-        if (k < 0 || !str.length) continue;
-        // Only a word standing on its own ("LinkedIn"), not one that is already part of an address ("linkedin.com/in/...").
-        if (/[\w.\/@-]/.test(str.charAt(k + word.length)) || /[\w.\/@-]/.test(str.charAt(k - 1))) continue;
-        const cx = x + w * (k + word.length / 2) / str.length;
-        const ln = links.find((a) => cx >= a.rect[0] - 2 && cx <= a.rect[2] + 2 && yb + h / 2 >= a.rect[1] - 3 && yb <= a.rect[3] + 3 && host.test(a.url) && !/^mailto:/i.test(a.url));
-        if (ln) str = str.slice(0, k) + tidyUrl(ln.url) + str.slice(k + word.length);
-      }
-      const y = Math.round(yb / 3) * 3;
-      if (!rows.has(y)) rows.set(y, []);
-      rows.get(y).push({ x, w: w * (str.length / Math.max(1, it.str.length)), s: str, h });
-    }
-    const out = [];
-    for (const y of [...rows.keys()].sort((a, b) => b - a)) {
-      const items = rows.get(y).sort((a, b) => a.x - b.x);
-      let line = "", prevEnd = null, split = false;
-      for (const it of items) {
-        if (prevEnd != null) {
-          const gap = it.x - prevEnd;
-          // A wide gap suggests two columns, unless it is a right-aligned date or a "Label:  value" row.
-          if (gap > vp.width * 0.12 && line.trim().length > 2 && it.s.trim().length > 2 && !SAME_ROW_RX.test(it.s.trim()) && !/:\s*$/.test(line)) split = true;
-          if (gap > 1.5 && !line.endsWith(" ") && !it.s.startsWith(" ")) line += gap > vp.width * 0.05 ? "   " : " ";
-        }
-        line += it.s;
-        prevEnd = it.x + it.w;
-      }
-      if (items.length > 1) { multiItemLines++; if (split) splitLines++; }
-      const row = { y, x0: items[0].x, x1: prevEnd, h: Math.max(...items.map((i) => i.h)), text: line.replace(/\s+$/, "") };
-      // A small filled square or dot just left of the line is a bullet drawn as a shape (no bullet character in the text).
-      if (!/^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]/.test(row.text) && !/@|\s[|·]\s/.test(row.text) && marks.some((m) => m.x1 <= row.x0 + 1 && row.x0 - m.x1 < 16 && m.cy >= y - 3 && m.cy <= y + row.h + 3)) row.text = "• " + row.text.trim();
-      out.push(row);
-    }
-    pages.push({ rows: out, width: vp.width });
-  }
-  // Drop running headers and footers: the first or last line of a page that repeats on other pages (page numbers aside).
-  const key = (t) => t.replace(/\d+/g, "#").replace(/\s+/g, " ").trim().toLowerCase();
-  const edges = {};
-  pages.forEach((pg) => { [pg.rows[0], pg.rows[pg.rows.length - 1]].forEach((r) => { if (r) edges[key(r.text)] = (edges[key(r.text)] || 0) + 1; }); });
-  const isRunning = (r) => (pages.length > 1 && edges[key(r.text)] > 1 && r.text.length < 90) || /^\s*(?:page\s*)?\d{1,3}(?:\s*(?:\/|of)\s*\d{1,3})?\s*$/i.test(r.text) || /^[^|]{2,60}\|\s*(?:page\s*)?\d{1,3}\s*$/i.test(r.text);
-  pages.forEach((pg) => {
-    if (pg.rows.length && isRunning(pg.rows[pg.rows.length - 1])) pg.rows.pop();
-    if (pg.rows.length && isRunning(pg.rows[0])) pg.rows.shift();
-  });
-  // A bullet character set in another font can land on a row of its own (its baseline differs by a point or two).
-  // Put it back in front of the text row next to it, on its right.
-  const LONE_BULLET = /^\s*[•\-*▪●◦·▸▹►‣⁃■□➢➤○]\s*$/;
-  pages.forEach((pg) => {
-    const rs = pg.rows;
-    for (let i = 0; i < rs.length; i++) {
-      if (!LONE_BULLET.test(rs[i].text)) continue;
-      const near = [i + 1, i - 1].filter((j) => j >= 0 && j < rs.length && !LONE_BULLET.test(rs[j].text) && rs[j].x0 > rs[i].x0 && Math.abs(rs[j].y - rs[i].y) <= Math.max(rs[i].h, rs[j].h) * 0.8)
-        .sort((a, b) => Math.abs(rs[a].y - rs[i].y) - Math.abs(rs[b].y - rs[i].y))[0];
-      if (near === undefined) continue;
-      rs[near].text = rs[i].text.trim() + " " + rs[near].text.trim();
-      rs[near].x0 = rs[i].x0;
-      rs.splice(i, 1); i--;
-    }
-  });
-  // Join lines that were only broken because they reached the right edge of the text block.
-  const lines = [];
-  pages.forEach((pg, pi) => {
-    const rights = pg.rows.filter((r) => r.text.length > 30).map((r) => r.x1).sort((a, b) => a - b);
-    const right = rights.length ? rights[Math.floor(rights.length * 0.9)] : pg.width;
-    const steps = [];
-    for (let i = 1; i < pg.rows.length; i++) steps.push(pg.rows[i - 1].y - pg.rows[i].y);
-    steps.sort((a, b) => a - b);
-    const step = steps.length ? steps[Math.floor(steps.length / 2)] : 14;
-    // The left edge of the text block, and the usual text height (to tell headlines and small print apart)
-    let cur = null;
-    for (const r of pg.rows) {
-      const nt = r.text.trim();
-      // A line counts as full if it reaches the right edge, or if the next line's first word would not have fitted on it.
-      const firstWord = (r.text.trim().split(/\s+/)[0] || "");
-      const firstW = (r.x1 - r.x0) * firstWord.length / Math.max(1, r.text.length);
-      const full = cur && (cur.x1 >= right - pg.width * 0.07 || cur.x1 + firstW + 4 > right);
-      const hanging = cur && r.x0 > cur.x0 + 5; // continuation indented under the text, e.g. after a bullet or a date column
-      const glue = cur && cur.y - r.y <= step * 1.6 && r.x0 >= cur.x0 - 2 && !NEW_ITEM_RX.test(r.text) && !ATS.isHeadingLike(r.text) && Math.abs(cur.h - r.h) <= 1.2 &&
-        !/(?:@\S+|https?:\S+|www\.\S+)$/.test(cur.text) && !/\s{2,}\S.{0,24}$/.test(cur.text) && !/(?:(?:19|20)\d{2}|[\-\u2013\u2014]\s*(?:present|current|ongoing|now))\s*$/i.test(cur.text) &&
-        !(/\s\|\s/.test(cur.text) && /\s\|\s/.test(r.text)) && !/\b[\w-]+\.(?:com|org|net|io|fi|edu|ac\.[a-z]{2}|co\.[a-z]{2})(?:\/\S*)?$/i.test(cur.text) &&
-        (/^[a-z(]/.test(nt) || (full && (!/[.!?]$/.test(cur.text) || hanging)));
-      if (glue) {
-        const a = cur.text, b = r.text.trim();
-        cur.text = /[a-z]-$/.test(a) && /^[a-z]/.test(b) ? a.slice(0, -1) + b : a + " " + b;
-        cur.x1 = r.x1; cur.y = r.y;
-      } else {
-        if (cur) lines.push(cur.text);
-        cur = { ...r };
-      }
-    }
-    if (cur) lines.push(cur.text);
-    if (pi < pages.length - 1) lines.push("");
-  });
-  const text = lines.join("\n");
-  const chars = text.replace(/\s/g, "").length;
-  return {
-    text,
-    parse: {
-      emptyText: chars < 150,
-      multiColumn: multiItemLines >= 8 && splitLines / multiItemLines > 0.3,
-      iconGlyphs: (text.match(/[-￼-￾]/g) || []).length,
-      pages: pdf.numPages,
-    },
-  };
+  const doc = await ATSParse.collectPdf(pdfjsLib, buf);
+  const r = ATSParse.pdfToText(doc);
+  const sim = ATSParse.simulatePdf(doc);
+  const f = ATSParse.parseFlags(sim);
+  return { text: r.text, parse: Object.assign({}, r.parse, { tables: f.tables }), sim };
 }
 async function readDocx(buf){
   if (!window.mammoth) throw new Error(T("wordLibErr"));
-  const raw = await mammoth.extractRawText({ arrayBuffer: buf });
-  let tables = 0;
-  try { const html = await mammoth.convertToHtml({ arrayBuffer: buf }); tables = (html.value.match(/<table/g) || []).length; } catch (e) {}
-  const text = raw.value.replace(/\n{3,}/g, "\n\n");
-  return { text, parse: { tables, iconGlyphs: (text.match(/[-￼-￾]/g) || []).length, emptyText: text.replace(/\s/g, "").length < 150 } };
+  // mammoth gives the text for scoring; our own reader gives the layout. If mammoth cannot read an unusual file,
+  // the main text from our reader is used instead, and the other way round.
+  let text = null, mErr = null, d = null, dErr = null;
+  try { text = (await mammoth.extractRawText({ arrayBuffer: buf.slice(0) })).value.replace(/\n{3,}/g, "\n\n"); } catch (e) { mErr = e; }
+  try { d = await DocxZip.readDocx(buf); } catch (e) { dErr = e; }
+  if (text == null && !d) throw mErr || dErr;
+  let sim = d ? ATSParse.simulateDocx(d, text) : null, tables = 0;
+  if (text == null) text = sim.text.replace(/\n{3,}/g, "\n\n");
+  if (sim) tables = ATSParse.parseFlags(sim).tables;
+  else { try { const html = await mammoth.convertToHtml({ arrayBuffer: buf.slice(0) }); tables = (html.value.match(/<table/g) || []).length; } catch (e) {} }
+  const flags = sim ? ATSParse.parseFlags(sim) : {};
+  return { text, sim, parse: { tables, multiColumn: !!flags.multiColumn, textBoxesSuspect: !!flags.textBoxesSuspect, iconGlyphs: (text.match(/[\uE000-\uF8FF\uFFFC-\uFFFE]/g) || []).length, emptyText: text.replace(/\s/g, "").length < 150 } };
 }
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
 async function readFile(file){
   const name = file.name.toLowerCase();
+  if (file.size > MAX_FILE_BYTES) throw new Error(T("fileTooBig"));
   if (name.endsWith(".pdf")) return readPdf(await file.arrayBuffer());
   if (name.endsWith(".docx")) return readDocx(await file.arrayBuffer());
   if (name.endsWith(".doc")) throw new Error(T("docOld"));
-  return { text: await file.text(), parse: {} };
+  const text = await file.text();
+  return { text, parse: {}, sim: ATSParse.simulateText(text) };
 }
 
 function renderCvInfo(){
@@ -221,6 +68,55 @@ function renderCvInfo(){
   el.innerHTML = bits.join(" · ");
 }
 
+// ---------- ATS parsing simulator: report and raw reading ----------
+let cvSimFile = null;
+const SIM_SEC = { experience: "Experience", education: "Education", skills: "Skills" };
+function renderSim(){
+  const card = $("simCard"), nav = $("navSim");
+  if (!cvSim) { card.hidden = true; nav.hidden = true; return; }
+  card.hidden = false; nav.hidden = false;
+  const s = cvSim, SEV = ATSParse.SEV;
+  const worst = new Map();
+  s.issues.forEach((i) => i.lines.forEach((n) => { const w = worst.get(n); if (!w || SEV[i.severity] > SEV[w]) worst.set(n, i.severity); }));
+  const chips = [`<span class="note">${esc(cvSimFile ? T("simFrom", { name: cvSimFile }) : T("simFromText"))}</span>`];
+  ["high", "medium", "low", "info"].forEach((k) => { if (s.counts[k]) chips.push(`<span class="sev sev-${k}">${esc(T("sev_" + k))}: ${N(s.counts[k])}</span>`); });
+  if (!s.issues.length) chips.push(`<span class="sev simok">${esc(T("simNone"))}</span>`);
+  const c = s.contacts || {};
+  chips.push(`<span class="note">${esc(T("simContact"))}: ${["email", "phone", "profile"].map((k) => esc(T("simC_" + k)) + " " + (c[k] ? "\u2713" : "\u2717")).join(" \u00b7 ")}</span>`);
+  $("simSummary").innerHTML = `<div class="simsum">${chips.join("")}</div>`;
+  $("simIssues").innerHTML = s.issues.map((i) => {
+    const p = Object.assign({}, i.params);
+    for (const k of Object.keys(p)) if (typeof p[k] === "number") p[k] = N(p[k]);
+    if (p.section) p.section = SIM_SEC[p.section] || p.section;
+    const where = [];
+    if (i.page) where.push(esc(T("simPage", { n: N(i.page) })));
+    if (i.lines.length) where.push(esc(T("simLines")) + " " + i.lines.slice(0, 8).map((n) => `<button type="button" class="lnk" data-line="${n}">${N(n)}</button>`).join(" ") + (i.lines.length > 8 ? " +" + N(i.lines.length - 8) : ""));
+    return `<div class="simissue"><h3><span class="sev sev-${i.severity}">${esc(T("sev_" + i.severity))}</span>${esc(T("simT_" + i.code, p))}</h3>` +
+      `<p>${esc(T("simW_" + i.code, p))}</p><p><b>${esc(T("simFixLbl"))}</b> ${esc(T("simF_" + i.code, p))}</p>` +
+      (where.length ? `<div class="where">${where.join(" \u00b7 ")}</div>` : "") +
+      (i.excerpt ? `<code class="ex">${esc(ATSParse.short(i.excerpt, 220))}</code>` : "") + `</div>`;
+  }).join("");
+  let html = "", page = null;
+  for (const l of s.lines) {
+    if (s.kind === "pdf" && l.page !== page) { page = l.page; html += `<div class="pg">${esc(T("simPage", { n: N(page) }))}</div>`; }
+    const w = worst.get(l.n);
+    html += `<div class="rl${w ? " f-" + w : ""}" id="rl-${l.n}"><span class="ln">${l.n}</span><span class="lt">${esc(l.text) || "&nbsp;"}</span></div>`;
+  }
+  $("simRaw").innerHTML = html || `<p class="note">${esc(T("simEmpty"))}</p>`;
+  $("simModel").textContent = T("simModel_" + s.kind);
+}
+$("simCard").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-line]");
+  if (!b) return;
+  const box = $("simRawBox"), raw = $("simRaw"), row = $("rl-" + b.dataset.line);
+  if (!row) return;
+  box.open = true;
+  raw.querySelectorAll(".rl.hit").forEach((x) => x.classList.remove("hit"));
+  row.classList.add("hit");
+  raw.scrollTop = row.offsetTop - raw.offsetTop - 40;
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
+
 function wireFile(inputId, dropId, targetId, isCv){
   const input = $(inputId), drop = $(dropId);
   const handle = async (file) => {
@@ -231,11 +127,13 @@ function wireFile(inputId, dropId, targetId, isCv){
       $(targetId).value = r.text.trim();
       if (isCv) {
         cvParse = r.parse || {};
+        cvSim = r.sim || null; cvSimFile = file.name;
+        renderSim();
         cvInfoState = { name: file.name, pages: r.parse.pages, words: r.text.split(/\s+/).filter(Boolean).length, emptyText: r.parse.emptyText, multiColumn: r.parse.multiColumn, tables: r.parse.tables };
         renderCvInfo();
       }
     } catch (e) {
-      if (isCv) { cvInfoState = { msg: "fileErr", err: true, detail: (e && e.message) || String(e) }; renderCvInfo(); }
+      if (isCv) { cvInfoState = { msg: "fileErr", err: true, detail: (e && e.message) || String(e) }; renderCvInfo(); cvSim = null; renderSim(); }
     }
   };
   input.addEventListener("change", () => handle(input.files[0]));
@@ -264,7 +162,7 @@ async function fetchJd(){
 }
 $("jdFetch").addEventListener("click", fetchJd);
 $("jdUrl").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fetchJd(); } });
-$("cv").addEventListener("input", () => { if (!$("cv").value.trim()) { cvParse = {}; cvInfoState = null; renderCvInfo(); } });
+$("cv").addEventListener("input", () => { if (!$("cv").value.trim()) { cvParse = {}; cvInfoState = null; cvSim = null; renderCvInfo(); renderSim(); } });
 
 function colorFor(s){ return s >= 80 ? "var(--good)" : s >= 65 ? "var(--accent)" : s >= 50 ? "var(--mid)" : "var(--bad)"; }
 function bandFor(s){ return T(s >= 80 ? "bandStrong" : s >= 65 ? "bandGood" : s >= 50 ? "bandMid" : "bandWeak"); }
@@ -413,6 +311,7 @@ function runScore(opts){
     if (lastResult) prevSnap = { overall: lastResult.overall, fails: (lastResult.gate || []).filter((g) => g.status === "fail").length, at: lastRunAt || new Date() };
     lastRunAt = new Date();
     overviewTab = "latest";
+    if (!cvSim || cvSimFile === null) { cvSim = ATSParse.simulateText(cv); cvSimFile = null; renderSim(); }
     lastInputs = { cv, jd, title: $("title").value, parse: cvParse };
     lastResult = ATS.score(cv, jd, { title: lastInputs.title, parse: cvParse, lang: I18N.lang });
     render(lastResult, cv, opts);
@@ -713,10 +612,10 @@ $("langSel").value = I18N.lang;
 $("langSel").addEventListener("change", () => {
   I18N.setLang($("langSel").value);
   $("fixMsg").textContent = ""; $("cvPdfMsg").textContent = "";
-  renderCvInfo();
+  renderCvInfo(); renderSim();
   showAiStatus();
   if (lastInputs) {
-    // Recompute the rule-based report in the new language; model output must be rerun.
+    // Recompute the rule-based report in the new language; the model output must be rerun.
     lastResult = ATS.score(lastInputs.cv, lastInputs.jd, { title: lastInputs.title, parse: lastInputs.parse, lang: I18N.lang });
     const hadAi = !!$("aiOut").innerHTML, hadImp = !!$("impOut").innerHTML;
     render(lastResult, lastInputs.cv, { noScroll: true });
@@ -931,7 +830,7 @@ function renderImprove(){
     catch (e) { $("impCopyMsg").textContent = T("copyFail"); }
   });
   $("impPdf").addEventListener("click", downloadPdf);
-  $("impUse").addEventListener("click", () => { $("cv").value = improvedText(); cvParse = {}; cvInfoState = { msg: "replaced" }; renderCvInfo(); $("run").click(); });
+  $("impUse").addEventListener("click", () => { $("cv").value = improvedText(); cvParse = {}; cvSim = null; cvSimFile = null; renderSim(); cvInfoState = { msg: "replaced" }; renderCvInfo(); $("run").click(); });
   updateCompare();
 }
 

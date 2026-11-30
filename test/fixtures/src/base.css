@@ -1,0 +1,4 @@
+@page { size: A4; margin: 18mm 18mm 16mm; }
+body { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 10pt; line-height: 1.35; color: #222; margin: 0; }
+h1 { font-size: 22pt; margin: 0 0 2pt; } h2 { font-size: 12.5pt; margin: 12pt 0 4pt; border-bottom: 1px solid #999; }
+.row { display: flex; justify-content: space-between; } .muted { color: #555; } ul { margin: 2pt 0 6pt 14pt; padding: 0; } li { margin: 1pt 0; } p { margin: 2pt 0; }

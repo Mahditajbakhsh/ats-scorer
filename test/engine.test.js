@@ -320,3 +320,16 @@ test("a skill added to a Label: value Skills section goes into the Other row", (
   x = ATS.addToSection(x, "skills", "qPCR");
   assert.match(x, /\nOther: CRISPR, qPCR\n/);
 });
+
+test("every section can be found and edited by its key, and new sections go before References", () => {
+  const cv = "Jane Doe\njane@example.org\n\nPROFILE\nBiologist.\n\nSKILLS\nR, Python\n\nTEACHING\n2021   TA, Biology\n\nREFERENCES\nDr. A, Prof.";
+  const keys = ATS.blockKeys(cv).map((k) => k.key);
+  assert.deepEqual(keys, ["__header", "profile#1", "skills#1", "teaching#1", "references#1"]);
+  let x = ATS.setBlockBodyByKey(cv, "teaching#1", "2021   TA, Biology\n2023   TA, Genetics");
+  assert.match(x, /TEACHING\n2021   TA, Biology\n2023   TA, Genetics\n\nREFERENCES/);
+  x = ATS.setBlockBodyByKey(x, "__header", "Jane Doe\njane@example.org | +358 40 000 0000");
+  assert.match(x, /^Jane Doe\njane@example\.org \| \+358/);
+  x = ATS.addCustomSection(x, "Projects", "ATS Scorer");
+  assert.match(x, /\n\nPROJECTS\nATS Scorer\n\nREFERENCES/);
+  assert.deepEqual(ATS.missingLines(cv.replace("jane@example.org", ""), x), []);
+});

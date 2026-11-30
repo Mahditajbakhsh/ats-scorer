@@ -221,7 +221,7 @@ function render(r, cvText, opts){
   arc.style.transition = "stroke-dashoffset .8s ease";
   requestAnimationFrame(() => { arc.style.strokeDashoffset = String(389.6 * (1 - r.overall / 100)); });
   renderOverview();
-  if (!opts.keepFix) renderFix(r, cvText); else markResolved(r);
+  if (!opts.keepFix) { renderFix(r, cvText); renderSecEditor(cvText); } else markResolved(r);
   renderSidebar(r);
 
   $("comps").innerHTML = Object.values(r.components).map((c) => {
@@ -553,6 +553,59 @@ $("fixUndo").addEventListener("click", () => {
   if (runScore({ noScroll: true })) $("fixMsg").textContent = T("fixUndone", { b: N(lastResult.overall) });
   $("fixUndo").disabled = !fixUndo.length;
 });
+// ---------- Edit any section: every block the CV has, chosen from a list, edited live ----------
+let secKey = null, secSession = null, secTimer = null;
+function renderSecEditor(cv){
+  const sel = $("secSel"), editing = document.activeElement === $("secBody") || document.activeElement === $("secNew");
+  if (editing && secSession) return;
+  const keys = ATS.blockKeys(cv);
+  if (!secKey || (secKey !== "__new" && !keys.some((k) => k.key === secKey))) secKey = (keys.find((k) => k.key !== "__header") || keys[0]).key;
+  sel.innerHTML = keys.map((k) => `<option value="${esc(k.key)}">${esc(k.key === "__header" ? T("secHeader") : k.title)}</option>`).join("") + `<option value="__new">${esc(T("secNewOpt"))}</option>`;
+  sel.value = secKey;
+  $("secNew").hidden = secKey !== "__new";
+  if (secKey === "__new") { if (!editing) { $("secBody").value = ""; } }
+  else $("secBody").value = (keys.find((k) => k.key === secKey) || {}).body || "";
+  secSession = null;
+}
+$("secSel").addEventListener("change", () => {
+  secKey = $("secSel").value; secSession = null; $("secMsg").textContent = "";
+  $("secNew").hidden = secKey !== "__new";
+  if (secKey === "__new") { $("secNew").value = ""; $("secBody").value = ""; $("secNew").focus(); return; }
+  const k = ATS.blockKeys($("cv").value).find((x) => x.key === secKey);
+  $("secBody").value = k ? k.body : "";
+});
+function secInput(){
+  clearTimeout(secTimer);
+  secTimer = setTimeout(() => {
+    if (!lastResult || !lastInputs) return;
+    if (secKey === "__new" && !$("secNew").value.trim()) { $("secMsg").innerHTML = `<span class="err">${esc(T("secNeedHead"))}</span>`; return; }
+    if (!secSession) {
+      const cur = $("cv").value;
+      secSession = { base: cur, start: lastResult.overall, key: secKey };
+      fixUndo.push(cur); $("fixUndo").disabled = false; $("fixMsg").textContent = "";
+      prevSnap = { overall: lastResult.overall, fails: (lastResult.gate || []).filter((g) => g.status === "fail").length, at: lastRunAt || new Date() };
+      lastRunAt = new Date();
+    }
+    const next = secSession.key === "__new" ? ATS.addCustomSection(secSession.base, $("secNew").value, $("secBody").value) : ATS.setBlockBodyByKey(secSession.base, secSession.key, $("secBody").value);
+    liveScore(next, { keepFix: true });
+    const d = lastResult.overall - secSession.start;
+    $("secMsg").textContent = T("fixLiveScore", { b: N(lastResult.overall), d: (d > 0 ? "+" : "") + N(d) });
+  }, 350);
+}
+$("secBody").addEventListener("input", secInput);
+$("secNew").addEventListener("input", secInput);
+// Leaving the section editor: the new section becomes a normal one, and the rest of the report is rebuilt.
+$("secEdit").addEventListener("focusout", () => setTimeout(() => {
+  if ($("secEdit").contains(document.activeElement) || !lastResult) return;
+  if (secSession && secSession.key === "__new" && $("secNew").value.trim()) {
+    const keys = ATS.blockKeys($("cv").value), h = $("secNew").value.trim().toLowerCase();
+    const k = keys.filter((x) => x.title.toLowerCase() === h).pop();
+    if (k) secKey = k.key;
+  }
+  secSession = null;
+  render(lastResult, lastInputs.cv, { noScroll: true });
+}, 150));
+
 // Editing the CV box itself also updates the report live once a score exists.
 let cvTimer = null, cvSession = false;
 $("cv").addEventListener("input", () => {

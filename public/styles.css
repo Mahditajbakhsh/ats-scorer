@@ -183,19 +183,22 @@ html[dir=rtl] .sbar-labels{letter-spacing:0}
 @media (max-width:560px){.side{grid-template-columns:120px 1fr}.sring{margin:0}}
 
 /* Fix in your CV */
-.fixitem{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px;scroll-margin-top:80px}
+.fixitem,.secedit{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px;scroll-margin-top:80px}
 .fixitem.hl{outline:2px solid var(--accent);outline-offset:1px}
-.fixitem .fhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14.5px;margin-bottom:4px}
-.fixitem .why{font-size:13px;color:var(--muted);margin:0 0 8px}
+.fixitem .fhead,.secedit .fhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14.5px;margin-bottom:4px}
+.fixitem .why,.secedit .why{font-size:13px;color:var(--muted);margin:0 0 8px}
 .fixitem textarea{min-height:120px}
-.fixitem .frow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
-.fixitem select{border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:7px 8px;font:13px Inter,system-ui,sans-serif;max-width:100%;direction:ltr}
+.fixitem .frow,.secedit .frow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.fixitem select,.secedit select{border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:7px 8px;font:13px Inter,system-ui,sans-serif;max-width:100%;direction:ltr}
 .fixitem .actions{margin-top:8px}
 .fixitem .ok{color:var(--good)}
 .fixitem .fdone{color:var(--good);font-size:12.5px;font-weight:600}
 .fixitem.solved{border-color:var(--good)}
-.fixitem .fmsg{min-height:18px;margin-top:6px}
+.fixitem .fmsg,.secedit .fmsg{min-height:18px;margin-top:6px}
 .urlrow{display:flex;gap:8px;align-items:center}
 .urlrow input{flex:1;min-width:0}
 .urlrow .btn{white-space:nowrap;padding:9px 14px}
 #jdUrlMsg{margin:4px 0 8px}
+.secedit select{min-width:260px}
+.secedit #secNew{flex:1;min-width:200px}
+.secedit textarea{min-height:200px}

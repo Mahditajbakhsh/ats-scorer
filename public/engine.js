@@ -914,6 +914,41 @@
     else ls.splice(last + 1, 0, (/^\s*[•\-*▪●◦·]\s/.test(L) && !/^\s*[•\-*▪●◦·]\s/.test(t) ? (L.match(/^\s*[•\-*▪●◦·]\s*/) || ["• "])[0] : "") + t);
     return ls.join("\n");
   }
+  // Any block (header = index 0, then each section in order): stable keys and body replacement.
+  function blockKeys(cv) {
+    const seen = {};
+    return cvBlocks(cv).map((b, i) => {
+      if (i === 0) return { key: "__header", title: "", name: "header", body: b.body };
+      const t = b.title.toLowerCase().replace(/\s+/g, " ");
+      seen[t] = (seen[t] || 0) + 1;
+      return { key: t + "#" + seen[t], title: b.title, name: b.name, body: b.body };
+    });
+  }
+  function setBlockBodyByKey(cv, key, body) {
+    const keys = blockKeys(cv), i = keys.findIndex((k) => k.key === key);
+    if (i < 0) return cv;
+    const b = cvBlocks(cv)[i], ls = toLines(cv);
+    const bodyLines = String(body || "").replace(/\r/g, "").split("\n").map((x) => x.replace(/\s+$/, ""));
+    while (bodyLines.length && !bodyLines[bodyLines.length - 1].trim()) bodyLines.pop();
+    const tail = b.end < ls.length ? [""] : [];
+    ls.splice(b.bodyStart, b.end - b.bodyStart, ...bodyLines, ...tail);
+    return ls.join("\n").replace(/\n{3,}/g, "\n\n");
+  }
+  // A new section with its own heading, placed before References (or at the end).
+  function addCustomSection(cv, heading, body) {
+    const h = String(heading || "").trim(), bd = String(body || "").replace(/\r/g, "").replace(/\s+$/, "");
+    if (!h) return cv;
+    const bl = cvBlocks(cv), ls = toLines(cv);
+    const titles = bl.slice(1).map((x) => x.title).filter(Boolean);
+    const upper = titles.length && titles.every((x) => x === x.toUpperCase());
+    const ref = bl.find((x) => x.name === "references");
+    const at = ref ? ref.start : ls.length;
+    const block = [upper ? h.toUpperCase() : h, ...(bd ? bd.split("\n") : []), ""];
+    if (at > 0 && ls[at - 1] && ls[at - 1].trim()) block.unshift("");
+    ls.splice(at, 0, ...block);
+    return ls.join("\n").replace(/\n{3,}/g, "\n\n");
+  }
+
   // Job, degree or project entries: lines with a date range that are not bullets.
   function cvEntries(cv) {
     const ls = toLines(cv);
@@ -1104,5 +1139,5 @@
     return "";
   }
 
-  root.ATS = { score, extractJDKeywords, detectSections, experienceMonths, parseRanges, dateConsistency, jdYears, jdEducation, norm, SKILLS, guessTitle, hasR, cvLines, validateSuggestion, applyImprovements, buildEmailFacts, isHeadingLike, summaryBody, lostDetails, isReplaceable, checkPreserved, missingLines, cvBlocks, findBlock, setSectionBody, addToSection, cvEntries, addBulletUnder, replaceLine, getHeadline, setHeadline, addHeaderLine, validateEmail, skillCount: (k, t) => { const s = SKILLS.find((x) => x.k === k); return s ? skillCount(s, t, norm(t)) : 0; } };
+  root.ATS = { score, extractJDKeywords, detectSections, experienceMonths, parseRanges, dateConsistency, jdYears, jdEducation, norm, SKILLS, guessTitle, hasR, cvLines, validateSuggestion, applyImprovements, buildEmailFacts, isHeadingLike, summaryBody, lostDetails, isReplaceable, checkPreserved, missingLines, cvBlocks, findBlock, setSectionBody, blockKeys, setBlockBodyByKey, addCustomSection, addToSection, cvEntries, addBulletUnder, replaceLine, getHeadline, setHeadline, addHeaderLine, validateEmail, skillCount: (k, t) => { const s = SKILLS.find((x) => x.k === k); return s ? skillCount(s, t, norm(t)) : 0; } };
 })(typeof window !== "undefined" ? window : globalThis);

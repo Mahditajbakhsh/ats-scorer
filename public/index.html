@@ -40,6 +40,7 @@
     <div class="sgroup" id="toolGroup" hidden>
       <h4 data-i18n="toolsH">Tools</h4>
       <a class="sitem" href="#fixCard"><span data-i18n="fixShort">Fix in your CV</span></a>
+      <a class="sitem" href="#secEdit"><span data-i18n="secShort">Edit sections</span></a>
       <a class="sitem" href="#aiCard"><span data-i18n="aiShort">Semantic analysis</span></a>
       <a class="sitem" href="#impCard"><span data-i18n="impShort">Improve the CV</span></a>
       <a class="sitem" href="#emailCard"><span data-i18n="emailShort">Application email</span></a>
@@ -105,6 +106,13 @@
         <p class="note" style="margin-top:0" data-i18n="fixNote"></p>
         <div class="actions"><button class="btn ghost" id="fixUndo" data-i18n="fixUndo" disabled></button><button class="btn ghost" id="cvPdf" data-i18n="cvPdf"></button><span id="fixMsg" class="note" role="status"></span></div>
         <div id="cvPdfMsg" class="note"></div>
+        <div class="secedit" id="secEdit">
+          <div class="frow"><label class="fhead" for="secSel"><b data-i18n="secPick">Edit any section of your CV</b></label></div>
+          <div class="frow"><select id="secSel"></select><input type="text" id="secNew" data-i18n-ph="secNewPh" hidden></div>
+          <p class="why" data-i18n="secNote"></p>
+          <textarea id="secBody" spellcheck="true"></textarea>
+          <div class="note fmsg" id="secMsg"></div>
+        </div>
         <div id="fixItems"></div>
       </section>
 

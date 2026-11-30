@@ -938,6 +938,15 @@
     ls.splice(b.bodyStart, b.end - b.bodyStart, ...bodyLines, ...tail);
     return ls.join("\n").replace(/\n{3,}/g, "\n\n");
   }
+  // Remove a whole section (its heading and body). The header block (name and contact details) cannot be removed.
+  function removeBlockByKey(cv, key) {
+    if (key === "__header") return cv;
+    const keys = blockKeys(cv), i = keys.findIndex((k) => k.key === key);
+    if (i <= 0) return cv;
+    const b = cvBlocks(cv)[i], ls = toLines(cv);
+    ls.splice(b.start, b.end - b.start);
+    return ls.join("\n").replace(/\n{3,}/g, "\n\n").replace(/\s+$/, "") + "\n";
+  }
   // A new section with its own heading, placed before References (or at the end).
   function addCustomSection(cv, heading, body) {
     const h = String(heading || "").trim(), bd = String(body || "").replace(/\r/g, "").replace(/\s+$/, "");
@@ -1143,5 +1152,5 @@
     return "";
   }
 
-  root.ATS = { score, extractJDKeywords, detectSections, experienceMonths, parseRanges, dateConsistency, jdYears, jdEducation, norm, SKILLS, guessTitle, hasR, cvLines, validateSuggestion, applyImprovements, buildEmailFacts, isHeadingLike, summaryBody, lostDetails, isReplaceable, checkPreserved, missingLines, cvBlocks, findBlock, setSectionBody, blockKeys, setBlockBodyByKey, addCustomSection, addToSection, cvEntries, addBulletUnder, replaceLine, getHeadline, setHeadline, addHeaderLine, validateEmail, skillCount: (k, t) => { const s = SKILLS.find((x) => x.k === k); return s ? skillCount(s, t, norm(t)) : 0; } };
+  root.ATS = { score, extractJDKeywords, detectSections, experienceMonths, parseRanges, dateConsistency, jdYears, jdEducation, norm, SKILLS, guessTitle, hasR, cvLines, validateSuggestion, applyImprovements, buildEmailFacts, isHeadingLike, summaryBody, lostDetails, isReplaceable, checkPreserved, missingLines, cvBlocks, findBlock, setSectionBody, blockKeys, setBlockBodyByKey, removeBlockByKey, addCustomSection, addToSection, cvEntries, addBulletUnder, replaceLine, getHeadline, setHeadline, addHeaderLine, validateEmail, skillCount: (k, t) => { const s = SKILLS.find((x) => x.k === k); return s ? skillCount(s, t, norm(t)) : 0; } };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -334,6 +334,18 @@ test("every section can be found and edited by its key, and new sections go befo
   assert.deepEqual(ATS.missingLines(cv.replace("jane@example.org", ""), x), []);
 });
 
+test("a whole section can be removed by its key, and the header cannot be removed", () => {
+  const cv = "Jane Doe\njane@example.org\n\nPROFILE\nBiologist.\n\nSKILLS\nR, Python\n\nTEACHING\n2021   TA, Biology\n\nREFERENCES\nDr. A, Prof.";
+  let x = ATS.removeBlockByKey(cv, "teaching#1");
+  assert.deepEqual(ATS.blockKeys(x).map((k) => k.key), ["__header", "profile#1", "skills#1", "references#1"]);
+  assert.match(x, /SKILLS\nR, Python\n\nREFERENCES\nDr\. A, Prof\.\n$/);
+  assert.doesNotMatch(x, /TA, Biology/);
+  x = ATS.removeBlockByKey(x, "references#1");
+  assert.match(x, /SKILLS\nR, Python\n$/);
+  assert.equal(ATS.removeBlockByKey(cv, "__header"), cv);
+  assert.equal(ATS.removeBlockByKey(cv, "nonexistent#1"), cv);
+});
+
 test("R is found in lists separated by middle dots, bars or semicolons", () => {
   for (const t of ["Programming: Python · R · Bash", "Tools: R | Python", "Python; R; SQL", "Python, R, SQL"]) assert.ok(ATS.hasR(t), t);
   assert.ok(!ATS.hasR("Worked in R&D department"));

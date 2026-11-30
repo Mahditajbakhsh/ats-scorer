@@ -610,7 +610,31 @@ function renderSecEditor(cv){
   if (secKey === "__new") { if (!editing) { $("secBody").value = ""; } }
   else $("secBody").value = (keys.find((k) => k.key === secKey) || {}).body || "";
   secSession = null;
+  renderSecDel(keys);
 }
+// Remove a whole section: one button per section; the removal can be undone like any other change.
+function renderSecDel(keys){
+  const ks = keys.filter((k) => k.key !== "__header");
+  $("secDelList").innerHTML = ks.length
+    ? ks.map((k) => `<button type="button" class="btn ghost secdelbtn" data-key="${esc(k.key)}" title="${esc(T("secDelTip", { s: k.title }))}">× <bdi>${esc(k.title)}</bdi></button>`).join("")
+    : `<span class="note">${esc(T("secDelNone"))}</span>`;
+}
+$("secDelList").addEventListener("click", (e) => {
+  const b = e.target.closest(".secdelbtn");
+  if (!b || !lastResult) return;
+  const cur = $("cv").value, k = ATS.blockKeys(cur).find((x) => x.key === b.dataset.key);
+  if (!k) return;
+  const next = ATS.removeBlockByKey(cur, k.key);
+  if (next === cur) return;
+  clearTimeout(liveTimer); liveEdit = null; clearTimeout(secTimer); secSession = null;
+  fixUndo.push(cur); $("fixUndo").disabled = false;
+  $("cv").value = next;
+  if (secKey === k.key) secKey = null;
+  if (runScore({ noScroll: true })) {
+    const m = T("secDelDone", { s: k.title, b: N(lastResult.overall) });
+    $("secMsg").textContent = m; $("fixMsg").textContent = m;
+  }
+});
 $("secSel").addEventListener("change", () => {
   secKey = $("secSel").value; secSession = null; $("secMsg").textContent = "";
   $("secNew").hidden = secKey !== "__new";

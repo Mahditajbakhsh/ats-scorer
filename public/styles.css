@@ -203,3 +203,5 @@ html[dir=rtl] .sbar-labels{letter-spacing:0}
 .secedit #secNew{flex:1;min-width:200px}
 .secedit textarea{min-height:200px}
 .jcheck{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.secedit .secdel{border-top:1px dashed var(--line);margin-top:10px;padding-top:10px}
+.secedit .secdelbtn{font-weight:500}
